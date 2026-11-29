@@ -5,6 +5,7 @@ import subprocess
 import sys
 from typing import Optional
 
+from loguru import logger
 from maa.controller import AdbController
 from maa.define import MaaAdbInputMethodEnum, MaaAdbScreencapMethodEnum
 from maa.toolkit import AdbDevice, Toolkit
@@ -30,34 +31,65 @@ def _uses_local_adb_server() -> bool:
     return host in {"", "localhost", "127.0.0.1", "::1", "[::1]"}
 
 
+def _windows_program_dirs() -> list[Path]:
+    import winreg
+
+    directories: list[Path] = []
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion",
+            0, winreg.KEY_QUERY_VALUE | winreg.KEY_WOW64_64KEY,
+        ) as key:
+            for name in ("ProgramFilesDir", "ProgramFilesDir (x86)"):
+                try:
+                    value, value_type = winreg.QueryValueEx(key, name)
+                except OSError:
+                    continue
+                if value_type == winreg.REG_SZ and isinstance(value, str):
+                    directory = Path(value)
+                    if directory.is_absolute() and len(directory.drive) == 2:
+                        directories.append(directory)
+    except OSError:
+        pass
+    return list(dict.fromkeys(directories))
+
+
 def _find_running_mumu_devices() -> list[AdbDevice]:
     if sys.platform != "win32" or not _uses_local_adb_server():
         return []
 
     devices: dict[str, AdbDevice] = {}
-    program_dirs = dict.fromkeys((os.environ.get("ProgramW6432"), os.environ.get("ProgramFiles")))
-    for program_dir in program_dirs:
-        if not program_dir:
-            continue
-        bin_dir = Path(program_dir) / "Netease" / "MuMu Player 12" / "nx_main"
-        manager = bin_dir / "MuMuManager.exe"
-        adb_path = bin_dir / "adb.exe"
-        if not manager.is_file() or not adb_path.is_file():
+    for program_dir in _windows_program_dirs():
+        try:
+            program_dir = program_dir.resolve()
+            bin_dir = program_dir / "Netease" / "MuMu Player 12" / "nx_main"
+            manager = (bin_dir / "MuMuManager.exe").resolve()
+            adb_path = (bin_dir / "adb.exe").resolve()
+            if not all(
+                path.is_relative_to(program_dir) and path.is_file()
+                for path in (manager, adb_path)
+            ):
+                continue
+        except (OSError, RuntimeError):
             continue
 
         # The manager lists running instances before any ADB transport is connected.
         try:
             result = subprocess.run(
-                [str(manager), "info", "--vmindex", "all"],
+                ["MuMuManager.exe", "info", "--vmindex", "all"],
+                executable=str(manager),
+                shell=False,
                 capture_output=True,
                 check=True,
                 timeout=5,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             payload = json.loads(result.stdout)
-        except (OSError, ValueError, subprocess.SubprocessError):
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            logger.warning("查询 MuMu 实例失败，无法完成后备设备扫描（{}）", exc)
             continue
         if not isinstance(payload, dict):
+            logger.warning("MuMu 管理器返回的实例列表格式有误，无法完成后备设备扫描")
             continue
 
         instances = [payload] if "is_android_started" in payload else payload.values()
