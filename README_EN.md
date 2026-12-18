@@ -14,7 +14,7 @@
 [![PyPI](https://img.shields.io/pypi/v/maa-mcp?logo=pypi&logoColor=white)](https://pypi.org/project/maa-mcp/)
 
 MCP Server based on [MaaFramework](https://github.com/MaaXYZ/MaaFramework)
-Providing Android device and Windows desktop automation capabilities for AI assistants
+Automate Android devices, Windows applications and iOS apps running in PlayCover on macOS
 
 English | [中文](README.md)
 
@@ -27,6 +27,7 @@ English | [中文](README.md)
 MaaMCP is a Model Context Protocol server that exposes MaaFramework's powerful automation capabilities through standardized MCP interfaces to AI assistants (like Claude). With this server, AI assistants can:
 
 - 🤖 **Android Automation** - Connect and control Android devices/emulators via ADB
+- 🍎 **PlayCover on macOS** - Control iOS apps through PlayTools
 - 🖥️ **Windows Automation** - Control Windows desktop applications
   - 🎯 **Background Operation** - Screenshots and controls on Windows run in the background without occupying your mouse or keyboard, allowing you to continue using your computer for other tasks
 - 🔗 **Multi-Device Coordination** - Control multiple devices/windows simultaneously for cross-device automation
@@ -45,6 +46,7 @@ Talk is cheap, see: **[🎞️ Bilibili Video Demo](https://www.bilibili.com/vid
 - `find_window_list` - Scan available Windows windows
 - `connect_adb_device` - Connect to Android device
 - `connect_window` - Connect to Windows window
+- `connect_playcover` - Connect directly to a running PlayCover app on macOS
 
 ### 👀 Screen Recognition
 
@@ -53,7 +55,7 @@ Talk is cheap, see: **[🎞️ Bilibili Video Demo](https://www.bilibili.com/vid
 
 #### Screenshot Coordinates
 
-Win32 and ADB connections default to `target_short_side=720`, preserving aspect ratio.
+Win32, ADB and PlayCover connections default to `target_short_side=720`, preserving aspect ratio.
 OCR regions and boxes, clicks, swipes, and Pipelines all use the controller's full screenshot
 coordinates, which may differ from physical device coordinates. `screencap` now defaults to
 `resolution=None`, preserving that image size so full-image coordinates can be used directly.
@@ -160,6 +162,33 @@ Add an MCP command to software such as Cherry Studio:
 maa-mcp
 ```
 
+### Connect to PlayCover on macOS
+
+1. In PlayCover, enable MAA support in the target app's PlayTools settings.
+   Note the port and launch the app. Use a different port for each running app.
+2. Call `connect_playcover` with the app's bundle ID and port. The following
+   example uses the mainland Chinese release of Arknights.
+
+   ```json
+   {"bundle_id": "com.hypergryph.arknights", "port": 1717}
+   ```
+
+3. Pass the returned `controller_id` to `screencap` to confirm the target before
+   sending input. The port selects the app. MaaFramework uses the bundle ID as
+   the controller identity and does not verify it against the listening app.
+
+Both server modes connect directly to PlayTools on `127.0.0.1`. The default port
+is `1717`. If you already use MAA with `MacPlayTools`, use the port from that
+profile. MaaMCP opens its own connection and skips ADB and window discovery.
+
+Use `ocr`, `click`, `double_click` and `swipe` with the same controller ID.
+Use `swipe` for scrolling. PlayCover does not support mouse wheel events,
+keyboard commands or text input. This support is limited to PlayCover apps.
+
+If the connection fails, check that the app is running and the port matches.
+If `PlayCoverController` is missing, upgrade `maafw` in the server's Python
+environment and restart the MCP server. This setup was tested with `maafw` 6.0.0.
+
 ## Usage Examples
 
 After configuration, you can use it:
@@ -185,7 +214,7 @@ After completing the operations, generate a Pipeline JSON for this workflow so i
 
 MaaMCP will automatically:
 
-1. Scan available devices/windows
+1. Scan available devices/windows (skip for PlayCover)
 2. Establish connection
 3. Auto-download and load OCR resources (on first use)
 4. Execute recognition and operation tasks
@@ -197,14 +226,15 @@ MaaMCP follows a streamlined operational workflow with multi-device/window coord
 ```mermaid
 graph LR
     A[Scan Devices] --> B[Establish Connection]
+    P[PlayTools Port] --> B
     B --> C1[Serial Mode]
     B --> C2[Pipeline Mode]
     C1 --> D[Execute Automation]
     C2 --> D
 ```
 
-1. **Scan** - Use `find_adb_device_list` or `find_window_list`
-2. **Connect** - Use `connect_adb_device` or `connect_window` (can connect multiple devices/windows, each gets a unique controller ID)
+1. **Scan** - Use `find_adb_device_list` or `find_window_list`. Skip this step for PlayCover.
+2. **Connect** - Use `connect_adb_device`, `connect_window` or `connect_playcover` (can connect multiple devices/windows, each gets a unique controller ID)
 3. **Operate** - Execute OCR, click, swipe, etc. on multiple devices/windows by specifying different controller IDs (OCR resources auto-download on first use)
 
 ### Dual-Mode Operation
@@ -382,7 +412,8 @@ run_pipeline(
 | Pipeline mode (`maa-mcp-server`) | Yes | Yes | Yes |
 | `find_adb_device_list` / `connect_adb_device` | Yes | Yes | Yes |
 | `find_window_list` / `connect_window` | Yes | No | No |
-| Background screenshot / mouse / keyboard | Yes | No | No |
+| `connect_playcover` | No | Yes | No |
+| Win32 background screenshot / mouse / keyboard | Yes | No | No |
 
 **Linux notes**:
 - ADB-based Android control works on Linux.
