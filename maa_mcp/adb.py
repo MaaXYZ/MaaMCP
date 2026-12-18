@@ -6,7 +6,8 @@ from maa.controller import AdbController
 from maa_mcp.core import (
     mcp,
     object_registry,
-    controller_info_registry,
+    connect_controller,
+    validate_target_short_side,
     ControllerInfo,
     ControllerType,
 )
@@ -55,10 +56,7 @@ def find_adb_device_list() -> list[str]:
 def connect_adb_device(
     device_name: str, target_short_side: Optional[int] = 720
 ) -> Optional[str]:
-    if target_short_side is not None and (
-        type(target_short_side) is not int or target_short_side <= 0
-    ):
-        raise ValueError("target_short_side must be a positive integer or None")
+    validate_target_short_side(target_short_side)
     device = object_registry.get(device_name)
     if not device:
         return None
@@ -70,27 +68,15 @@ def connect_adb_device(
         device.input_methods,
         device.config,
     )
-    if target_short_side is None:
-        configured = adb_controller.set_screenshot_use_raw_size(True)
-    else:
-        configured = adb_controller.set_screenshot_target_short_side(target_short_side)
-    if not configured:
-        return None
-
-    if not adb_controller.post_connection().wait().succeeded:
-        return None
-    controller_id = object_registry.register(adb_controller)
-
     connection_params = {
         "adb_path": device.adb_path,
         "address": device.address,
         "screencap_methods": device.screencap_methods,
         "input_methods": device.input_methods,
         "config": device.config,
-        "target_short_side": target_short_side,
     }
 
-    controller_info_registry[controller_id] = ControllerInfo(
+    info = ControllerInfo(
         controller_type=ControllerType.ADB, connection_params=connection_params
     )
-    return controller_id
+    return connect_controller(adb_controller, info, target_short_side)
