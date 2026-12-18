@@ -951,7 +951,7 @@ def save_pipeline(
     加载并运行一个或多个 Pipeline JSON 文件。
 
     参数：
-    - controller_id: 控制器 ID，由 connect_adb_device() 或 connect_window() 返回
+    - controller_id: 控制器 ID，由 connect_adb_device()、connect_window() 或 connect_playcover() 返回
     - pipeline_path: Pipeline JSON 文件路径（str），或多个路径组成的列表。
                   多文件场景下，按列表顺序合并节点到同一全局节点表；
                   一个文件的节点可以引用另一文件中的节点。
@@ -1534,7 +1534,7 @@ def _benchmark_node_impl(
     - 验收节点：上线前跑 50/100 次确认识别稳定
 
     参数：
-    - controller_id: 控制器 ID，由 connect_adb_device() / connect_window() 返回
+    - controller_id: 控制器 ID，由 connect_adb_device()、connect_window() 或 connect_playcover() 返回
     - pipeline_path: Pipeline JSON 路径（str 或 list[str]），支持 JSONC 语法
                     （`//` 与 `/* */` 注释、对象/数组尾逗号）
     - node: 被测节点名（必须在 pipeline 中）

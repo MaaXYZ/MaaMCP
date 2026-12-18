@@ -49,6 +49,7 @@ class ControllerType(Enum):
 
     ADB = auto()
     WIN32 = auto()
+    PLAYCOVER = auto()
 
 
 @dataclass
@@ -100,11 +101,11 @@ mcp = FastMCP(
     version=__version__,
     instructions="""
     MaaMCP 是一个基于 MaaFramewok 框架的 Model Context Protocol 服务，
-    提供 Android 设备、Windows 桌面自动化控制能力，支持通过 ADB 连接模拟器或真机，通过窗口句柄连接 Windows 桌面，
+    支持通过 ADB 连接 Android 设备、通过窗口句柄连接 Windows 桌面、通过 PlayTools 连接 macOS 上的 PlayCover 应用，
     实现屏幕截图、光学字符识别（OCR）、坐标点击、手势滑动、按键点击、输入文本等自动化操作。
 
     ⭐ 多设备/多窗口协同支持：
-    - 可同时连接多个 ADB 设备和/或多个 Windows 窗口
+    - 可同时连接多个 ADB 设备、Windows 窗口和 PlayCover 应用
     - 每个设备/窗口拥有独立的控制器 ID（controller_id）
     - 通过在操作时指定不同的 controller_id 实现多设备协同自动化
 
@@ -117,6 +118,8 @@ mcp = FastMCP(
     ========================
 
     1. 设备/窗口发现与连接（必选，两种模式通用）
+       - macOS 上的 PlayCover 应用直接调用 connect_playcover(bundle_id, port=1717)，跳过设备和窗口扫描。
+         端口决定连接目标，操作前先截图确认。使用 click、double_click、swipe，不支持键盘、文本输入和滚轮。
        - 调用 find_adb_device_list() 扫描可用的 ADB 设备
        - 调用 find_window_list() 扫描可用的 Windows 窗口
        - 若发现多个设备/窗口，需向用户展示列表并等待用户选择需要操作的目标
@@ -142,7 +145,7 @@ mcp = FastMCP(
        - 特点：每次操作需等待 OCR 完成，适合简单任务或对实时性要求不高的场景
 
        ⚠️ 重要提醒：
-       - 模拟器（如 MuMu）必须使用 ADB 方式连接（find_adb_device_list → connect_adb_device），
+       - Android 模拟器（如 MuMu）必须使用 ADB 方式连接（find_adb_device_list → connect_adb_device），
          使用 Win32 窗口方式连接（find_window_list → connect_window）会导致截图黑屏
        - 普通 Windows 窗口应使用 find_window_list → connect_window 连接
 

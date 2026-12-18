@@ -240,7 +240,7 @@ def _ocr_impl(
     对当前设备屏幕进行截图，并执行光学字符识别（OCR）处理。
 
     参数：
-    - controller_id: 控制器 ID，由 connect_adb_device() 或 connect_window() 返回
+    - controller_id: 控制器 ID，由 connect_adb_device()、connect_window() 或 connect_playcover() 返回
     - region: 可选 (x, y, w, h) 整型元组，指定屏幕上的一个矩形区域，只对该区域做 OCR。
               适用于"我只想看搜框 / 侧边栏 / 某个对话框"等局部场景。
               region 和返回的 box 均位于控制器完整截图坐标系，可直接用于 click。
@@ -275,7 +275,7 @@ def ocr(
     对当前设备屏幕进行截图。
 
     参数：
-    - controller_id: 控制器 ID，由 connect_adb_device() 或 connect_window() 返回
+    - controller_id: 控制器 ID，由 connect_adb_device()、connect_window() 或 connect_playcover() 返回
     - region: 可选 (x, y, w, h) 整型元组，指定屏幕上的一个矩形区域，只截并保存该区域。
               region 使用控制器完整截图坐标，与 OCR、click 和 Pipeline 相同，
               不一定等于设备物理分辨率。默认控制器短边为 720。
