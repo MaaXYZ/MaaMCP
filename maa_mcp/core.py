@@ -4,6 +4,7 @@ from enum import Enum, auto
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from maa.controller import Controller
 from maa.toolkit import Toolkit
 
 # 兼容 fastmcp 2.x 与 3.x：
@@ -65,6 +66,31 @@ class ControllerInfo:
 object_registry = ObjectRegistry()
 # 控制器信息注册表：controller_id -> ControllerInfo
 controller_info_registry: dict[str, ControllerInfo] = {}
+
+
+def validate_target_short_side(target_short_side: int | None) -> None:
+    if target_short_side is not None and (
+        type(target_short_side) is not int or target_short_side <= 0
+    ):
+        raise ValueError("target_short_side must be a positive integer or None")
+
+
+def connect_controller(
+    controller: Controller, info: ControllerInfo, target_short_side: int | None
+) -> str | None:
+    """配置截图坐标系，连接成功后才将控制器和连接参数一并注册。"""
+    if target_short_side is None:
+        configured = controller.set_screenshot_use_raw_size(True)
+    else:
+        configured = controller.set_screenshot_target_short_side(target_short_side)
+    if not configured or not controller.post_connection().wait().succeeded:
+        return None
+
+    info.connection_params["target_short_side"] = target_short_side
+    controller_id = object_registry.register(controller)
+    controller_info_registry[controller_id] = info
+    return controller_id
+
 
 # 记录当前会话保存的截图文件路径，用于退出时清理
 _saved_screenshots: list[Path] = []
