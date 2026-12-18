@@ -56,6 +56,7 @@ def image_controller():
 def connection_probe(request, monkeypatch, image_controller):
     _, controller = image_controller
     if request.param == "playcover":
+        monkeypatch.delenv("MAA_MCP_PLAYCOVER_PORTS", raising=False)
         monkeypatch.setattr(playcover.platform, "system", lambda: "Darwin")
         monkeypatch.setattr(
             playcover.maa_controller,

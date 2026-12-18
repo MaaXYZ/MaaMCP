@@ -1,5 +1,6 @@
 """Exercise PlayTools connections without opening a socket or touching a real app."""
 
+from threading import Event, current_thread
 from unittest.mock import Mock
 
 import pytest
@@ -15,6 +16,7 @@ def call(tool, *args, **kwargs):
 @pytest.fixture
 def factory(monkeypatch):
     monkeypatch.setattr(playcover.platform, "system", lambda: "Darwin")
+    monkeypatch.delenv("MAA_MCP_PLAYCOVER_PORTS", raising=False)
     factory = Mock()
     monkeypatch.setattr(
         playcover.maa_controller, "PlayCoverController", factory, raising=False
@@ -23,7 +25,9 @@ def factory(monkeypatch):
 
 
 @pytest.mark.parametrize("options, port", [({}, 1717), ({"port": 1718}, 1718)])
-def test_connect_and_restrict_input(factory, options, port):
+def test_connect_and_restrict_input(factory, options, port, monkeypatch):
+    if options:
+        monkeypatch.setenv("MAA_MCP_PLAYCOVER_PORTS", "1717, 1718")
     cid = call(playcover.connect_playcover, "org.example.app", **options)
     try:
         address = f"127.0.0.1:{port}"
@@ -83,3 +87,47 @@ def test_old_framework(monkeypatch, factory):
     monkeypatch.delattr(playcover.maa_controller, "PlayCoverController")
     with pytest.raises(RuntimeError, match="Upgrade maafw"):
         call(playcover.connect_playcover, "org.example.app")
+
+
+@pytest.mark.parametrize("allowed, port", [(None, 1718), ("1718", 1717), ("", 1717)])
+def test_reject_unapproved_port_before_construction(factory, monkeypatch, allowed, port):
+    if allowed is not None:
+        monkeypatch.setenv("MAA_MCP_PLAYCOVER_PORTS", allowed)
+    with pytest.raises(ValueError, match="MAA_MCP_PLAYCOVER_PORTS"):
+        call(playcover.connect_playcover, "org.example.app", port=port)
+    factory.assert_not_called()
+
+
+def test_disconnected_peer_is_not_registered(factory):
+    factory.return_value.connected = False
+    assert call(playcover.connect_playcover, "org.example.app") is None
+
+
+def test_timeout_prevents_duplicate_work_and_late_registration(factory, monkeypatch):
+    release = Event()
+    started = Event()
+    workers = []
+
+    def stall():
+        workers.append(current_thread())
+        started.set()
+        assert release.wait(3)
+        return Mock(succeeded=True)
+
+    factory.return_value.post_connection.return_value.wait.side_effect = stall
+    monkeypatch.setattr(playcover, "_CONNECT_TIMEOUT", 0.05)
+    objects = object_registry.list()
+    metadata = controller_info_registry.copy()
+    try:
+        assert call(playcover.connect_playcover, "org.example.app") is None
+        assert started.wait(1)
+        assert call(playcover.connect_playcover, "org.example.app") is None
+        factory.assert_called_once()
+    finally:
+        release.set()
+        for worker in workers:
+            worker.join(1)
+            assert not worker.is_alive()
+    assert 1717 not in playcover._pending
+    assert object_registry.list() == objects
+    assert controller_info_registry == metadata

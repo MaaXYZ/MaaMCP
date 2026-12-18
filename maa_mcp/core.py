@@ -80,13 +80,22 @@ def connect_controller(
     controller: Controller, info: ControllerInfo, target_short_side: int | None
 ) -> str | None:
     """配置截图坐标系，连接成功后才将控制器和连接参数一并注册。"""
+    if not setup_controller(controller, target_short_side):
+        return None
+    return register_controller(controller, info, target_short_side)
+
+
+def setup_controller(controller: Controller, target_short_side: int | None) -> bool:
     if target_short_side is None:
         configured = controller.set_screenshot_use_raw_size(True)
     else:
         configured = controller.set_screenshot_target_short_side(target_short_side)
-    if not configured or not controller.post_connection().wait().succeeded:
-        return None
+    return configured and controller.post_connection().wait().succeeded
 
+
+def register_controller(
+    controller: Controller, info: ControllerInfo, target_short_side: int | None
+) -> str:
     info.connection_params["target_short_side"] = target_short_side
     controller_id = object_registry.register(controller)
     controller_info_registry[controller_id] = info

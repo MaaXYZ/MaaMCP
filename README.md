@@ -213,6 +213,11 @@ uvx maa-mcp
 如果已有 MAA 的 `MacPlayTools` 配置，可以使用其中的端口。
 MaaMCP 会独立建立连接，无需扫描 ADB 设备或桌面窗口。
 
+默认仅允许端口 `1717`。可在 MCP 服务器环境中设置 `MAA_MCP_PLAYCOVER_PORTS=1717,1718`
+替换允许列表，设为空字符串可禁用所有端口。请只允许 PlayTools 专用端口。
+MaaFramework 会校验 PlayTools 协议，但无法认证应用身份。连接等待超过 5 秒会返回 `None`。
+若底层握手仍未结束，同一端口的新请求也会返回 `None`，直到握手结束或重启 MCP 服务器。
+
 使用同一个控制器 ID 即可调用 `ocr`、`click`、`double_click` 和 `swipe`。
 滚动页面请使用 `swipe`。PlayCover 不支持鼠标滚轮、键盘操作和文本输入。
 此功能仅适用于通过 PlayCover 运行的应用。
