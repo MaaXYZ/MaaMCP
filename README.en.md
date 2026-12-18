@@ -181,6 +181,14 @@ Both server modes connect directly to PlayTools on `127.0.0.1`. The default port
 is `1717`. If you already use MAA with `MacPlayTools`, use the port from that
 profile. MaaMCP opens its own connection and skips ADB and window discovery.
 
+By default only port `1717` is allowed. To replace this list, set
+`MAA_MCP_PLAYCOVER_PORTS=1717,1718` in the MCP server environment.
+An empty value disables all ports. Only allow ports dedicated to PlayTools.
+MaaFramework checks the PlayTools protocol during connection. This does
+not authenticate the app. Setup returns `None` after five seconds. If the
+native handshake is still pending, further attempts on that port return
+`None` until it finishes or you restart the MCP server.
+
 Use `ocr`, `click`, `double_click` and `swipe` with the same controller ID.
 Use `swipe` for scrolling. PlayCover does not support mouse wheel events,
 keyboard commands or text input. This support is limited to PlayCover apps.
