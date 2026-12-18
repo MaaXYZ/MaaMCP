@@ -13,7 +13,7 @@ from maa.pipeline import JColorMatch, JRecognitionType
 from maa.resource import Resource
 from maa.tasker import Tasker
 
-from maa_mcp import adb, control, vision, win32
+from maa_mcp import adb, control, playcover, vision, win32
 from maa_mcp.core import controller_info_registry, mcp, object_registry
 from maa_mcp.paths import get_resource_dir
 
@@ -52,10 +52,21 @@ def image_controller():
         object_registry.unregister(cid)
 
 
-@pytest.fixture(params=["adb", "win32"])
+@pytest.fixture(params=["adb", "win32", "playcover"])
 def connection_probe(request, monkeypatch, image_controller):
     _, controller = image_controller
-    if request.param == "win32":
+    if request.param == "playcover":
+        monkeypatch.delenv("MAA_MCP_PLAYCOVER_PORTS", raising=False)
+        monkeypatch.setattr(playcover.platform, "system", lambda: "Darwin")
+        monkeypatch.setattr(
+            playcover.maa_controller,
+            "PlayCoverController",
+            lambda address, bundle_id: controller,
+            raising=False,
+        )
+        source = None
+        connect = playcover.connect_playcover
+    elif request.param == "win32":
         monkeypatch.setattr(
             win32, "Win32Controller", lambda *args, **kwargs: controller
         )
@@ -71,7 +82,9 @@ def connection_probe(request, monkeypatch, image_controller):
             config="{}",
         )
         connect = adb.connect_adb_device
-    source_id = object_registry.register(source)
+    source_id = (
+        object_registry.register(source) if source is not None else "org.example.app"
+    )
     connections = []
 
     def connect_probe(**options):
@@ -83,7 +96,8 @@ def connection_probe(request, monkeypatch, image_controller):
     try:
         yield connect_probe, controller
     finally:
-        object_registry.unregister(source_id)
+        if source is not None:
+            object_registry.unregister(source_id)
         for cid in connections:
             object_registry.unregister(cid)
             controller_info_registry.pop(cid, None)
@@ -259,8 +273,9 @@ def test_screencap_metadata_through_mcp(monkeypatch, tmp_path, image_controller)
             params = schemas["screencap"]
             assert params["resolution"]["default"] is None
             assert params["include_metadata"]["default"] is False
-            for name in ("connect_window", "connect_adb_device"):
+            for name in ("connect_window", "connect_adb_device", "connect_playcover"):
                 assert schemas[name]["target_short_side"]["default"] == 720
+            assert schemas["connect_playcover"]["port"]["default"] == 1717
             result = await client.call_tool(
                 "screencap", {"controller_id": cid, "include_metadata": True}
             )

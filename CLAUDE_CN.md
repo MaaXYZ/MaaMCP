@@ -4,7 +4,7 @@
 
 ## 项目概述
 
-MaaMCP 是一个 MCP（Model Context Protocol）服务器，将 MaaFramework 的自动化能力暴露给 AI 助手。它通过 ADB 提供 Android 设备控制，通过窗口句柄提供 Windows 桌面自动化。
+MaaMCP 是一个 MCP（Model Context Protocol）服务器，将 MaaFramework 的自动化能力暴露给 AI 助手。它通过 ADB 提供 Android 设备控制，通过窗口句柄提供 Windows 桌面自动化，通过 PlayTools 控制 macOS 上的 PlayCover 应用。
 
 ## 开发命令
 
@@ -46,6 +46,7 @@ pytest tests/test_basic.py -v  # 运行特定文件
 | 模块 | 用途 |
 |------|------|
 | `adb.py` | ADB 设备发现（`find_adb_device_list`）和连接（`connect_adb_device`） |
+| `playcover.py` | 在 macOS 上连接本机 PlayTools 服务（`connect_playcover`） |
 | `win32.py` | Windows 窗口发现（`find_window_list`）和连接（`connect_window`） |
 | `vision.py` | 屏幕截图（`screencap`）和 OCR 识别（`ocr`） |
 | `control.py` | 输入操作：`click`、`double_click`、`swipe`、`input_text`、`click_key`、`keyboard_shortcut`、`scroll` |
@@ -63,8 +64,8 @@ pytest tests/test_basic.py -v  # 运行特定文件
 ### 控制器模式
 
 所有设备/窗口控制都通过以下流程：
-1. 发现函数返回设备/窗口标识符
-2. 连接函数创建 `AdbController` 或 `Win32Controller` 实例（来自 `maafw`）并注册到 `object_registry`
+1. 发现函数返回设备/窗口标识符，PlayCover 则直接传入应用 Bundle ID 和本机 PlayTools 端口
+2. 连接函数创建 `AdbController`、`Win32Controller` 或 `PlayCoverController` 实例（来自 `maafw`）并注册到 `object_registry`
 3. 操作使用 `controller_id` 在 `object_registry` 中查找控制器
 4. `controller_info_registry` 存储每个 `controller_id` 的元数据（控制器类型、连接参数）
 

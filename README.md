@@ -14,7 +14,7 @@
 [![PyPI](https://img.shields.io/pypi/v/maa-mcp?logo=pypi&logoColor=white)](https://pypi.org/project/maa-mcp/)
 
 基于 [MaaFramework](https://github.com/MaaXYZ/MaaFramework) 的 MCP 服务器
-为 AI 助手提供 Android 设备和 Windows 桌面自动化能力
+为 AI 助手提供 Android 设备、Windows 桌面和 macOS 上 PlayCover 应用的自动化能力
 
 [English](README_EN.md) | 中文
 
@@ -27,6 +27,7 @@
 MaaMCP 是一个 MCP 服务器，将 MaaFramework 的强大自动化能力通过标准化的 MCP 接口暴露给 AI 助手（如 Claude）。通过本服务器，AI 助手可以：
 
 - 🤖 **Android 自动化** - 通过 ADB 连接并控制 Android 设备/模拟器
+- 🍎 **macOS 上的 PlayCover 自动化** - 通过 PlayTools 控制 iOS 应用
 - 🖥️ **Windows 自动化** - 控制 Windows 桌面应用程序
   - 🎯 **后台操作** - Windows 上的截图与控制均在后台运行，不占用鼠标键盘，您可以继续使用电脑做其他事情
 - 🔗 **多设备协同** - 同时控制多个设备/窗口，实现跨设备自动化
@@ -45,6 +46,7 @@ Talk is cheap, 请看: **[🎞️ Bilibili 视频演示](https://www.bilibili.co
 - `find_window_list` - 扫描可用的 Windows 窗口
 - `connect_adb_device` - 连接到 Android 设备
 - `connect_window` - 连接到 Windows 窗口
+- `connect_playcover` - 直接连接 macOS 上由 PlayCover 运行的 iOS 应用
 
 ### 👀 屏幕识别
 
@@ -53,7 +55,7 @@ Talk is cheap, 请看: **[🎞️ Bilibili 视频演示](https://www.bilibili.co
 
 #### 截图与坐标约定
 
-Win32 和 ADB 连接默认使用 `target_short_side=720`，保持画面比例。OCR 的 `region`、
+Win32、ADB 和 PlayCover 连接默认使用 `target_short_side=720`，保持画面比例。OCR 的 `region`、
 返回框、点击、滑动和 Pipeline 均使用该控制器的完整截图坐标，不一定是设备物理坐标。
 `screencap` 默认 `resolution=None`，不再额外缩放，整图坐标可直接用于操作。
 
@@ -194,6 +196,35 @@ python -m maa_mcp.pipeline_server
 uvx maa-mcp
 ```
 
+### 在 macOS 上连接 PlayCover
+
+1. 在 PlayCover 中打开目标应用的 PlayTools 设置，启用 MAA 支持，记下端口并启动应用。
+   同时运行多个应用时，请为每个应用设置不同的端口。
+2. 调用 `connect_playcover`，传入应用的 Bundle ID 和端口。以国服《明日方舟》为例，MCP 工具参数如下。
+
+   ```json
+   {"bundle_id": "com.hypergryph.arknights", "port": 1717}
+   ```
+
+3. 将返回的 `controller_id` 传给 `screencap`，先截图确认目标，再执行操作。
+   端口决定连接哪个应用。MaaFramework 将 Bundle ID 用作控制器标识，不会核对监听端口的应用身份。
+
+两种服务器模式都会直接连接本机 `127.0.0.1` 上的 PlayTools，默认端口为 `1717`。
+如果已有 MAA 的 `MacPlayTools` 配置，可以使用其中的端口。
+MaaMCP 会独立建立连接，无需扫描 ADB 设备或桌面窗口。
+
+默认仅允许端口 `1717`。可在 MCP 服务器环境中设置 `MAA_MCP_PLAYCOVER_PORTS=1717,1718`
+替换允许列表，设为空字符串可禁用所有端口。请只允许 PlayTools 专用端口。
+MaaFramework 会校验 PlayTools 协议，但无法认证应用身份。连接等待超过 5 秒会返回 `None`。
+若底层握手仍未结束，同一端口的新请求也会返回 `None`，直到握手结束或重启 MCP 服务器。
+
+使用同一个控制器 ID 即可调用 `ocr`、`click`、`double_click` 和 `swipe`。
+滚动页面请使用 `swipe`。PlayCover 不支持鼠标滚轮、键盘操作和文本输入。
+此功能仅适用于通过 PlayCover 运行的应用。
+
+连接失败时，请检查应用是否正在运行、端口是否一致。若提示缺少 `PlayCoverController`，
+请在 MCP 服务器的 Python 环境中升级 `maafw` 并重启服务器。已在 `maafw` 6.0.0 上验证。
+
 ## 使用示例
 
 配置完成后，可以这样使用：
@@ -219,7 +250,7 @@ uvx maa-mcp
 
 MaaMCP 会自动：
 
-1. 扫描可用设备/窗口
+1. 扫描可用设备/窗口（PlayCover 跳过此步骤）
 2. 建立连接
 3. 自动下载并加载 OCR 资源
 4. 执行识别和操作任务
@@ -231,14 +262,15 @@ MaaMCP 遵循简洁的操作流程，支持多设备/多窗口协同工作，并
 ```mermaid
 graph LR
     A[扫描设备] --> B[建立连接]
+    P[PlayTools 端口] --> B
     B --> C1[串行模式]
     B --> C2[流水线模式]
     C1 --> D[执行自动化操作]
     C2 --> D
 ```
 
-1. **扫描** - 使用 `find_adb_device_list` 或 `find_window_list`
-2. **连接** - 使用 `connect_adb_device` 或 `connect_window`（可连接多个设备/窗口，获得多个控制器 ID）
+1. **扫描** - 使用 `find_adb_device_list` 或 `find_window_list`，PlayCover 跳过此步骤
+2. **连接** - 使用 `connect_adb_device`、`connect_window` 或 `connect_playcover`（可连接多个设备/窗口，获得多个控制器 ID）
 3. **操作** - 通过指定不同的控制器 ID，对多个设备/窗口执行 OCR、点击、滑动等自动化操作
 
 ### 双模式运行
@@ -445,7 +477,8 @@ run_pipeline(
 | 流水线模式（`maa-mcp-server`） | 支持 | 支持 | 支持 |
 | `find_adb_device_list` / `connect_adb_device` | 支持 | 支持 | 支持 |
 | `find_window_list` / `connect_window` | 支持 | 不支持 | 不支持 |
-| 后台截图 / 鼠标 / 键盘 | 支持 | 不支持 | 不支持 |
+| `connect_playcover` | 不支持 | 支持 | 不支持 |
+| Win32 后台截图 / 鼠标 / 键盘 | 支持 | 不支持 | 不支持 |
 
 **Linux 说明**：
 - Linux 下可正常使用 ADB 方式控制 Android 设备。

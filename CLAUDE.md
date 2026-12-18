@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-MaaMCP is an MCP (Model Context Protocol) server that exposes MaaFramework's automation capabilities to AI assistants. It provides Android device control via ADB and Windows desktop automation via window handles.
+MaaMCP is an MCP (Model Context Protocol) server that exposes MaaFramework's automation capabilities to AI assistants. It provides Android device control via ADB, Windows desktop automation via window handles and PlayCover control via PlayTools on macOS.
 
 ## Development Commands
 
@@ -46,6 +46,7 @@ The package has multiple entry points defined in `pyproject.toml`:
 | Module | Purpose |
 |--------|---------|
 | `adb.py` | ADB device discovery (`find_adb_device_list`) and connection (`connect_adb_device`) |
+| `playcover.py` | Local PlayTools connection (`connect_playcover`) on macOS |
 | `win32.py` | Windows window discovery (`find_window_list`) and connection (`connect_window`) |
 | `vision.py` | Screen capture (`screencap`) and OCR recognition (`ocr`) |
 | `control.py` | Input operations: `click`, `double_click`, `swipe`, `input_text`, `click_key`, `keyboard_shortcut`, `scroll` |
@@ -63,8 +64,8 @@ The package has multiple entry points defined in `pyproject.toml`:
 ### Controller Pattern
 
 All device/window control flows through:
-1. Discovery functions return device/window identifiers
-2. Connection functions create `AdbController` or `Win32Controller` instances (from `maafw`) and register them in `object_registry`
+1. Discover devices/windows or supply the PlayCover app bundle ID and local PlayTools port directly
+2. Connection functions create `AdbController`, `Win32Controller` or `PlayCoverController` instances (from `maafw`) and register them in `object_registry`
 3. Operations use `controller_id` to look up the controller in `object_registry`
 4. `controller_info_registry` stores metadata (controller type, connection params) for each `controller_id`
 
