@@ -25,7 +25,7 @@ Speedup tactics (in order of impact):
 Before drawing any conclusion from a tool call, verify:
 
 - [ ] "What am I measuring + which variable am I controlling?" — defined before running
-- [ ] Repeated at least 2–3 times; single pass never concludes
+- [ ] Repeated at least 2–3 times for read-only or safely resettable tests; never repeat side-effecting actions (e.g. `click`, `input_text`) without an explicit state reset or user confirmation; a single pass never concludes
 - [ ] Verified with independent signal (e.g. `screencap` + `ocr`), not by guessing "should be here"
 - [ ] Between each step, asked "did my prior step contaminate this one?"
 - [ ] Interpreted results counterfactually: "could the dropdown have appeared without my click?" / "could the text have been there from a prior test?"
