@@ -30,6 +30,11 @@ pytest tests/ -v
 pytest tests/test_basic.py -v  # run specific file
 ```
 
+## Commit messages
+
+- Conventional Commits SHOULD be used (e.g. `fix(jsonc): ...`, `feat(pipeline): ...`, `docs: ...`).
+- AI agents SHOULD add `Co-authored-by: Model (thinking level) <noreply@vendor.com>` identifying the model and its thinking level.
+
 ## Architecture
 
 ### Entry Points

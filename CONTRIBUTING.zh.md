@@ -29,6 +29,11 @@ pytest tests/ -v
 pytest tests/test_basic.py -v  # 运行特定文件
 ```
 
+## 提交信息
+
+- 应使用约定式提交（Conventional Commits，如 `fix(jsonc): ...`、`feat(pipeline): ...`、`docs: ...`）。
+- AI agent 应添加 `Co-authored-by: Model (thinking level) <noreply@vendor.com>`，注明模型及其思考等级。
+
 ## 架构
 
 ### 入口点
