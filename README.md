@@ -16,7 +16,7 @@
 基于 [MaaFramework](https://github.com/MaaXYZ/MaaFramework) 的 MCP 服务器
 为 AI 助手提供 Android 设备和 Windows 桌面自动化能力
 
-[English](README_EN.md) | 中文
+[English](README.en.md) | 中文
 
 </div>
 
