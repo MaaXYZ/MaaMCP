@@ -185,9 +185,9 @@ By default only port `1717` is allowed. To replace this list, set
 `MAA_MCP_PLAYCOVER_PORTS=1717,1718` in the MCP server environment.
 An empty value disables all ports. Only allow ports dedicated to PlayTools.
 MaaFramework checks the PlayTools protocol during connection. This does
-not authenticate the app. Setup returns `None` after five seconds. If the
-native handshake is still pending, further attempts on that port return
-`None` until it finishes or you restart the MCP server.
+not authenticate the app. Setup returns `None` after five seconds. While the
+native handshake or controller cleanup is still pending, retries on that
+port return `None` until the worker finishes or you restart the MCP server.
 
 Use `ocr`, `click`, `double_click` and `swipe` with the same controller ID.
 Use `swipe` for scrolling. PlayCover does not support mouse wheel events,

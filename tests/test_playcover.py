@@ -131,3 +131,57 @@ def test_timeout_prevents_duplicate_work_and_late_registration(factory, monkeypa
     assert 1717 not in playcover._pending
     assert object_registry.list() == objects
     assert controller_info_registry == metadata
+
+
+@pytest.mark.parametrize("outcome", ["failure", "late_success", "error"])
+def test_port_reserved_until_discarded_controller_is_destroyed(monkeypatch, outcome):
+    started = Event()
+    finish_setup = Event()
+    destroying = Event()
+    finish_cleanup = Event()
+    workers = []
+
+    class Controller:
+        connected = True
+
+        def __init__(self, address, bundle_id):
+            workers.append(current_thread())
+
+        def __del__(self):
+            destroying.set()
+            finish_cleanup.wait(3)
+
+    def setup(controller, size):
+        started.set()
+        if outcome == "late_success":
+            assert finish_setup.wait(3)
+            return True
+        if outcome == "error":
+            raise RuntimeError("setup failed")
+        return False
+
+    monkeypatch.setattr(playcover.platform, "system", lambda: "Darwin")
+    monkeypatch.setenv("MAA_MCP_PLAYCOVER_PORTS", "1717")
+    monkeypatch.setattr(
+        playcover.maa_controller, "PlayCoverController", Controller, raising=False
+    )
+    monkeypatch.setattr(playcover, "setup_controller", setup)
+    monkeypatch.setattr(playcover, "_CONNECT_TIMEOUT", 0.05)
+    objects = object_registry.list()
+    metadata = controller_info_registry.copy()
+    try:
+        assert call(playcover.connect_playcover, "org.example.app") is None
+        assert started.wait(1)
+        finish_setup.set()
+        assert destroying.wait(1)
+        assert call(playcover.connect_playcover, "org.example.app") is None
+        assert len(workers) == 1
+    finally:
+        finish_setup.set()
+        finish_cleanup.set()
+        for worker in workers:
+            worker.join(1)
+            assert not worker.is_alive()
+    assert 1717 not in playcover._pending
+    assert object_registry.list() == objects
+    assert controller_info_registry == metadata

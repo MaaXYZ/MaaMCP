@@ -2,7 +2,7 @@
 
 import os
 import platform
-from concurrent.futures import Future
+from concurrent.futures import Future, wait
 from threading import Lock, Thread
 
 from maa import controller as maa_controller
@@ -28,19 +28,33 @@ def _connect(controller_class, address, bundle_id, target_short_side, port):
     result = Future()
 
     def worker():
+        controller = None
+        error = None
         try:
             controller = controller_class(address, bundle_id)
-            # MaaFramework verifies the PlayTools handshake, protocol version
-            # and screen size on this same socket before reporting success.
-            if setup_controller(controller, target_short_side) and controller.connected:
-                result.set_result(controller)
-            else:
-                result.set_result(None)
+            # MaaFramework checks the handshake, protocol version and screen size.
+            configured = setup_controller(controller, target_short_side)
+            if not configured or not controller.connected:
+                controller = None
         except Exception as exc:
-            result.set_exception(exc)
+            # Setup frames can retain the controller through the traceback.
+            error = exc.with_traceback(None)
+            controller = None
         finally:
+            # Cancellation and handoff are mutually exclusive. Never store a
+            # late controller in the Future or run native cleanup under _lock.
             with _lock:
-                _pending.remove(port)
+                abandoned = result.cancelled()
+                if not abandoned:
+                    _pending.remove(port)
+                    if error is not None:
+                        result.set_exception(error)
+                    else:
+                        result.set_result(controller)
+            if abandoned:
+                controller = None
+                with _lock:
+                    _pending.remove(port)
 
     with _lock:
         if port in _pending:
@@ -53,8 +67,11 @@ def _connect(controller_class, address, bundle_id, target_short_side, port):
             _pending.remove(port)
             raise
 
-    thread.join(_CONNECT_TIMEOUT)
-    return None if thread.is_alive() else result.result()
+    wait([result], timeout=_CONNECT_TIMEOUT)
+    with _lock:
+        if result.cancel():
+            return None
+    return result.result()
 
 
 @mcp.tool(
