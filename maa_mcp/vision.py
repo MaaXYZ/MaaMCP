@@ -238,7 +238,7 @@ def _ocr_impl(
         return results
     return {
         "results": results,
-        "coordinate_size": (image.shape[1], image.shape[0]),
+        "coordinate_size": [image.shape[1], image.shape[0]],
     }
 
 
