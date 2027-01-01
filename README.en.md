@@ -63,6 +63,10 @@ This changes the coordinate basis of the entire controller: templates and Pipeli
 use the corresponding scale. Keep the default for existing 720p resources. Callers that rely
 on the previous Win32 1080p coordinates can explicitly select `1080`.
 
+`ocr(..., include_metadata=True)` returns `{results, coordinate_size}` on success.
+`coordinate_size` is `[width, height]` of the exact full controller frame used for recognition,
+even for regional OCR. By default OCR still returns a result list; errors are unchanged.
+
 `screencap` still returns a path string by default. When locating targets in cropped or explicitly
 resized images, pass `include_metadata=True` to receive:
 
