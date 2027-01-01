@@ -61,6 +61,10 @@ Win32 和 ADB 连接默认使用 `target_short_side=720`，保持画面比例。
 整个控制器的坐标基准，模板和 Pipeline ROI 必须使用匹配的尺度；现有 720p 资源应保留
 默认连接设置。依赖旧版 Win32 1080p 坐标的调用方可显式选择 `1080`。
 
+`ocr(..., include_metadata=True)` 成功时返回 `{results, coordinate_size}`，
+其中 `coordinate_size` 是本次识别所用完整控制器截图的 `[宽, 高]`，即使指定 region 也不是区域尺寸。
+默认仍返回识别结果列表，错误返回值不变。
+
 `screencap` 默认仍返回路径字符串。裁图或显式设置 `resolution` 后需要定位操作时，
 传入 `include_metadata=True`，返回以下信息：
 

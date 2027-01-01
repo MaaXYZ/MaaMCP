@@ -191,8 +191,10 @@ def _screencap(
 
 
 def _ocr_impl(
-    controller_id: str, region: Optional[Tuple[int, int, int, int]] = None
-) -> Optional[Union[list, str]]:
+    controller_id: str,
+    region: Optional[Tuple[int, int, int, int]] = None,
+    include_metadata: bool = False,
+) -> Optional[Union[list, str, dict]]:
     """
     OCR 核心实现（可被其他模块复用）
 
@@ -203,7 +205,7 @@ def _ocr_impl(
               返回的 box 可以直接用于 click()。
 
     返回值：
-    - 成功：返回识别结果列表
+    - 成功：默认返回识别结果列表；include_metadata=True 时返回结果及本帧坐标尺寸
     - OCR 资源不存在：返回字符串提示信息
     - 失败：返回 None
     """
@@ -231,7 +233,13 @@ def _ocr_impl(
     )
     if not info or not info.nodes:
         return None
-    return info.nodes[0].recognition.all_results
+    results = info.nodes[0].recognition.all_results
+    if not include_metadata or results is None:
+        return results
+    return {
+        "results": results,
+        "coordinate_size": [image.shape[1], image.shape[0]],
+    }
 
 
 @mcp.tool(
@@ -245,9 +253,12 @@ def _ocr_impl(
               适用于"我只想看搜框 / 侧边栏 / 某个对话框"等局部场景。
               region 和返回的 box 均位于控制器完整截图坐标系，可直接用于 click。
               不传则对整屏 OCR（默认行为，较慢）。
+    - include_metadata: 默认 False，保持返回结果列表。设为 True 时同时返回本次识别使用的完整截图尺寸。
 
     返回值：
-    - 成功：返回识别结果列表，包含识别到的文字、坐标信息、置信度等结构化数据
+    - 成功且 include_metadata=False：返回识别结果列表，包含识别到的文字、坐标信息、置信度等结构化数据
+    - 成功且 include_metadata=True：返回 {results: 识别结果列表, coordinate_size: [宽, 高]}。
+      尺寸来自本次 OCR 使用的完整控制器截图，即使指定 region 也不变为区域尺寸。
     - OCR 资源不存在（首次使用）：返回字符串提示信息，需要调用 check_and_download_ocr() 下载资源后重试
     - 失败：返回 None（截图失败或 OCR 识别失败）
 
@@ -264,9 +275,11 @@ def _ocr_impl(
 """,
 )
 def ocr(
-    controller_id: str, region: Optional[Tuple[int, int, int, int]] = None
-) -> Optional[Union[list, str]]:
-    return _ocr_impl(controller_id, region)
+    controller_id: str,
+    region: Optional[Tuple[int, int, int, int]] = None,
+    include_metadata: bool = False,
+) -> Optional[Union[list, str, dict]]:
+    return _ocr_impl(controller_id, region, include_metadata)
 
 
 @mcp.tool(

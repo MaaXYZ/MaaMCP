@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -276,6 +277,14 @@ def test_screencap_metadata_through_mcp(monkeypatch, tmp_path, image_controller)
     asyncio.run(call_tool())
 
 
+def _decode_ocr_results(response):
+    """FastMCP can serialize a list as one array or one text block per result."""
+    blocks = [json.loads(block.text) for block in response.content]
+    if len(blocks) == 1 and isinstance(blocks[0], list):
+        return blocks[0]
+    return blocks
+
+
 @pytest.mark.integration
 def test_ocr_region_contract_without_model(monkeypatch, image_controller):
     cid, controller = image_controller
@@ -313,6 +322,36 @@ def test_ocr_region_contract_without_model(monkeypatch, image_controller):
         results = vision._ocr_impl(cid, region=(100, 100, 250, 100))
         assert isinstance(results, list)
         assert [tuple(result.box) for result in results] == [(120, 130, 90, 40)]
+        metadata = vision._ocr_impl(
+            cid, region=(100, 100, 250, 100), include_metadata=True
+        )
+        assert metadata["coordinate_size"] == [1280, 720]
+        assert [tuple(result.box) for result in metadata["results"]] == [(120, 130, 90, 40)]
+
+        # Both CLI server modes use this shared FastMCP tool registration.
+        from fastmcp import Client
+
+        async def call_tool():
+            async with Client(mcp) as client:
+                tool = next(
+                    tool for tool in await client.list_tools() if tool.name == "ocr"
+                )
+                params = (getattr(tool, "input_schema", None) or tool.inputSchema)[
+                    "properties"
+                ]
+                assert params["include_metadata"]["default"] is False
+                args = {"controller_id": cid, "region": [100, 100, 250, 100]}
+                default = await client.call_tool("ocr", args)
+                expected = json.loads(json.dumps([asdict(item) for item in results]))
+                assert _decode_ocr_results(default) == expected
+                opt_in = await client.call_tool(
+                    "ocr", {**args, "include_metadata": True}
+                )
+                info = json.loads(opt_in.content[0].text)
+                assert info["coordinate_size"] == [1280, 720]
+                assert info["results"] == expected
+
+        asyncio.run(call_tool())
     finally:
         tasker.post_stop().wait()
 
@@ -346,5 +385,143 @@ def test_region_ocr_excludes_neighbor_and_returns_global_boxes(
         x, y, width, height = results[0].box
         assert 100 <= x < x + width <= 350
         assert 100 <= y < y + height <= 200
+        metadata = vision._ocr_impl(
+            cid, region=(100, 100, 250, 100), include_metadata=True
+        )
+        assert metadata["coordinate_size"] == [1280, 720]
+        assert [result.text for result in metadata["results"]] == ["TARGET"]
+        assert [tuple(result.box) for result in metadata["results"]] == [tuple(results[0].box)]
     finally:
         tasker.post_stop().wait()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("region", [None, (10, 20, 30, 40)])
+@pytest.mark.parametrize(
+    "results",
+    [
+        [],
+        [
+            {"text": "TARGET", "box": [10, 20, 30, 40], "score": 0.99},
+            {"text": "OTHER", "box": [2, 3, 4, 5], "score": 0.85},
+        ],
+    ],
+)
+def test_ocr_metadata_uses_exact_recognition_frame(monkeypatch, region, results):
+    frames = [
+        np.zeros((40, 60, 3), dtype=np.uint8),
+        np.zeros((80, 120, 3), dtype=np.uint8),
+    ]
+    captures = iter(frames)
+    recognized_frames = []
+
+    def job(value):
+        return SimpleNamespace(wait=lambda: SimpleNamespace(get=lambda: value))
+
+    controller = SimpleNamespace(post_screencap=lambda: job(next(captures)))
+
+    def recognize(reco_type, param, image):
+        assert reco_type == JRecognitionType.OCR
+        assert image is frames[len(recognized_frames)]
+        if region is not None:
+            assert tuple(param.roi) == region
+        recognized_frames.append(image)
+        recognition = SimpleNamespace(all_results=results)
+        return job(SimpleNamespace(nodes=[SimpleNamespace(recognition=recognition)]))
+
+    monkeypatch.setattr(vision, "check_ocr_files_exist", lambda: True)
+    monkeypatch.setattr(
+        vision, "get_or_create_tasker", lambda _: SimpleNamespace(post_recognition=recognize)
+    )
+    cid = object_registry.register(controller)
+    try:
+        # Exercise the direct Python entry point (FastMCP 2.x decorates functions).
+        ocr = getattr(vision.ocr, "fn", vision.ocr)
+        assert ocr(cid, region) is results
+        metadata = ocr(cid, region, include_metadata=True)
+        assert metadata == {"results": results, "coordinate_size": [120, 80]}
+        assert metadata["results"] is results
+        assert len(recognized_frames) == 2
+    finally:
+        object_registry.unregister(cid)
+
+
+@pytest.mark.unit
+def test_ocr_mcp_preserves_all_results_and_order(monkeypatch):
+    from fastmcp import Client
+
+    expected = [
+        {"text": "TARGET", "box": [10, 20, 30, 40], "score": 0.99},
+        {"text": "OTHER", "box": [2, 3, 4, 5], "score": 0.85},
+    ]
+    image = np.zeros((80, 120, 3), dtype=np.uint8)
+
+    def job(value):
+        return SimpleNamespace(wait=lambda: SimpleNamespace(get=lambda: value))
+
+    controller = SimpleNamespace(post_screencap=lambda: job(image))
+    info = SimpleNamespace(
+        nodes=[SimpleNamespace(recognition=SimpleNamespace(all_results=expected))]
+    )
+    monkeypatch.setattr(vision, "check_ocr_files_exist", lambda: True)
+    monkeypatch.setattr(
+        vision, "get_or_create_tasker", lambda _: SimpleNamespace(post_recognition=lambda *args: job(info))
+    )
+    cid = object_registry.register(controller)
+    try:
+        async def call_tool():
+            async with Client(mcp) as client:
+                args = {"controller_id": cid}
+                legacy = await client.call_tool("ocr", args)
+                assert _decode_ocr_results(legacy) == expected
+                explicit_legacy = await client.call_tool(
+                    "ocr", {**args, "include_metadata": False}
+                )
+                assert _decode_ocr_results(explicit_legacy) == expected
+                opt_in = await client.call_tool("ocr", {**args, "include_metadata": True})
+                assert [json.loads(block.text) for block in opt_in.content] == [
+                    {"results": expected, "coordinate_size": [120, 80]}
+                ]
+
+        asyncio.run(call_tool())
+    finally:
+        object_registry.unregister(cid)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("include_metadata", [False, True])
+@pytest.mark.parametrize(
+    "failure", ["model", "controller", "tasker", "capture", "recognition", "empty_nodes", "null_results"]
+)
+def test_ocr_metadata_preserves_errors(monkeypatch, include_metadata, failure):
+    def job(value):
+        return SimpleNamespace(wait=lambda: SimpleNamespace(get=lambda: value))
+
+    image = None if failure == "capture" else np.zeros((40, 60, 3), dtype=np.uint8)
+    info = SimpleNamespace(
+        nodes=[SimpleNamespace(recognition=SimpleNamespace(all_results=None))]
+    )
+    if failure == "recognition":
+        info = None
+    elif failure == "empty_nodes":
+        info = SimpleNamespace(nodes=[])
+    controller = SimpleNamespace(post_screencap=lambda: job(image))
+    tasker = SimpleNamespace(post_recognition=lambda *args: job(info))
+    monkeypatch.setattr(vision, "check_ocr_files_exist", lambda: failure != "model")
+    monkeypatch.setattr(
+        vision, "get_or_create_tasker", lambda _: None if failure == "tasker" else tasker
+    )
+    cid = object_registry.register(controller)
+    try:
+        result = vision._ocr_impl(
+            "invalid-controller" if failure == "controller" else cid,
+            include_metadata=include_metadata,
+        )
+        if failure == "model":
+            assert result == (
+                "OCR 模型文件不存在，请先调用 check_and_download_ocr() 下载 OCR 资源后重试"
+            )
+        else:
+            assert result is None
+    finally:
+        object_registry.unregister(cid)
