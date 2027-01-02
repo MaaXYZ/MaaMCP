@@ -28,6 +28,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
+from weakref import WeakValueDictionary
 
 from loguru import logger
 from maa.agent_client import AgentClient
@@ -87,6 +88,57 @@ class AgentContext:
 # controller_id -> AgentContext
 _agents: Dict[str, AgentContext] = {}
 _lock = threading.Lock()
+
+# Serializes submission and teardown for the same controller only. The weak map
+# does not retain locks for every controller ever connected.
+_lifecycle_locks = WeakValueDictionary()
+_lifecycle_lock = threading.Lock()
+# Only outstanding/failed stops retain an entry; keep the native job for retry.
+_pending_stop_jobs = {}
+
+
+def lifecycle_lock(controller_id: str):
+    with _lifecycle_lock:
+        lock = _lifecycle_locks.get(controller_id)
+        if lock is None:
+            lock = threading.RLock()
+            _lifecycle_locks[controller_id] = lock
+        return lock
+
+
+def stop_pending(controller_id: str) -> bool:
+    """Call with the controller's lifecycle lock held."""
+    return controller_id in _pending_stop_jobs
+
+
+def _stop_tasker(controller_id: str, tasker: Tasker, timeout_seconds: float) -> bool:
+    """Poll native stop status without blocking on wait() or spawning a worker."""
+    deadline = time.monotonic() + timeout_seconds
+    job = _pending_stop_jobs.get(controller_id)
+    _pending_stop_jobs[controller_id] = job
+    try:
+        if job is None:
+            job = tasker.post_stop()
+            _pending_stop_jobs[controller_id] = job
+        while True:
+            status = job.status
+            if status.succeeded:
+                _pending_stop_jobs.pop(controller_id, None)
+                return True
+            if not status.pending and not status.running:
+                # Failed, cancelled, or invalid: future stop may submit again.
+                _pending_stop_jobs[controller_id] = None
+                logger.warning("tasker.post_stop 失败: stop job did not succeed")
+                return False
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                logger.warning("tasker.post_stop 超时: stop job is still pending")
+                return False
+            time.sleep(min(0.05, remaining))
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"tasker.post_stop 失败: {e}")
+        return False
+
 
 # ANSI 转义序列剥离（agent 日志常带颜色码）
 _ANSI_RE = re.compile(r"\x1B\[[0-9;]*[a-zA-Z]")
@@ -435,7 +487,34 @@ def start(
         return ctx
 
 
-def stop(controller_id: str, grace_seconds: float = 3.0) -> dict:
+def _terminate_child(ctx: AgentContext, grace_seconds: float) -> bool:
+    """Best-effort terminate/kill; return True only after observed process exit."""
+    try:
+        if ctx.process.poll() is None:
+            ctx.process.terminate()
+            try:
+                ctx.process.wait(timeout=grace_seconds)
+            except subprocess.TimeoutExpired:
+                logger.warning(
+                    f"子进程未在 {grace_seconds}s 内退出，发送 SIGKILL/TerminateProcess"
+                )
+                ctx.process.kill()
+                ctx.process.wait(timeout=2)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"子进程终止失败: {e}")
+    try:
+        return ctx.process.poll() is not None
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"子进程状态检查失败: {e}")
+        return False
+
+
+def stop(controller_id: str, grace_seconds: float = 3.0, *, stop_timeout_seconds: float = 3.0) -> dict:
+    with lifecycle_lock(controller_id):
+        return _stop_locked(controller_id, grace_seconds, stop_timeout_seconds)
+
+
+def _stop_locked(controller_id: str, grace_seconds: float, stop_timeout_seconds: float) -> dict:
     """原子地停 Tasker / Agent client / 子进程 / JobObject（best-effort）。
 
     返回每步执行状态 dict，让 AI 能据此判断哪些步骤失败。
@@ -452,11 +531,13 @@ def stop(controller_id: str, grace_seconds: float = 3.0) -> dict:
     tasker_key = f"_tasker_{controller_id}"
     tasker = object_registry.get(tasker_key)
     if tasker is not None:
-        try:
-            tasker.stop()
-            result["tasker_stopped"] = True
-        except Exception as e:  # noqa: BLE001
-            logger.warning(f"tasker.stop 失败: {e}")
+        result["tasker_stopped"] = _stop_tasker(controller_id, tasker, stop_timeout_seconds)
+        if not result["tasker_stopped"]:
+            # Keep the Tasker/controller and Agent reachable for retry. Disconnecting
+            # the Agent while the Tasker may still call it is unsafe.
+            return result
+    else:
+        _pending_stop_jobs.pop(controller_id, None)
 
     # 2) Agent client disconnect + 子进程 terminate
     with _lock:
@@ -464,35 +545,24 @@ def stop(controller_id: str, grace_seconds: float = 3.0) -> dict:
 
     if ctx is not None and not ctx.stopped:
         try:
-            ctx.client.disconnect()
-            result["client_disconnected"] = True
+            result["client_disconnected"] = bool(ctx.client.disconnect())
         except Exception as e:  # noqa: BLE001
             logger.warning(f"client.disconnect 失败: {e}")
 
-        try:
-            ctx.process.terminate()
-            try:
-                ctx.process.wait(timeout=grace_seconds)
-            except subprocess.TimeoutExpired:
-                logger.warning(
-                    f"子进程未在 {grace_seconds}s 内退出，发送 SIGKILL/TerminateProcess"
-                )
-                try:
-                    ctx.process.kill()
-                    ctx.process.wait(timeout=2)
-                except Exception as e:  # noqa: BLE001
-                    logger.warning(f"proc.kill 失败: {e}")
-            result["process_killed"] = True
-        except Exception as e:  # noqa: BLE001
-            logger.warning(f"子进程终止失败: {e}")
+        result["process_killed"] = _terminate_child(ctx, grace_seconds)
+        if not result["process_killed"]:
+            # A surviving child must remain reachable; retry teardown later.
+            _pending_stop_jobs[controller_id] = None
+            return result
 
         # 4) Windows JobObject: 故意不显式 close —— OS 在 MaaMCP 进程退出时回收
         ctx.stopped = True
 
-    # 5) Registry 清理（无论 ctx 是否存在都执行）
+    # 5) Registry 清理（确认 native stop 和子进程退出后）
     object_registry.unregister(tasker_key)
     object_registry.unregister(controller_id)
     result["registry_cleaned"] = True
+    _pending_stop_jobs.pop(controller_id, None)
 
     with _lock:
         _agents.pop(controller_id, None)
@@ -514,6 +584,17 @@ def shutdown_all() -> None:
             stop(cid)
         except Exception as e:  # noqa: BLE001
             logger.error(f"shutdown_all stop({cid}) 失败: {e}")
+        # At interpreter exit there is no caller left to retry a retained,
+        # unconfirmed Tasker stop. Terminate the tracked Agent child as a last
+        # resort, without disconnecting a potentially active native Tasker.
+        with _lock:
+            ctx = _agents.get(cid)
+        if ctx is not None:
+            logger.warning(f"atexit 强制终止未完成清理的 agent: {cid}")
+            if _terminate_child(ctx, 0.1):
+                ctx.stopped = True
+                with _lock:
+                    _agents.pop(cid, None)
 
 
 # 注册到 atexit，与 maa_mcp/core.py 的 cleanup_screenshots 并存

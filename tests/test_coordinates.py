@@ -9,37 +9,13 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 import pytest
-from maa.controller import CustomController
 from maa.pipeline import JColorMatch, JRecognitionType
 from maa.resource import Resource
 from maa.tasker import Tasker
 
 from maa_mcp import adb, control, playcover, vision, win32
 from maa_mcp.core import controller_info_registry, mcp, object_registry
-from maa_mcp.paths import get_resource_dir
-
-
-class ImageController(CustomController):
-    def __init__(self, image):
-        self.image = image
-        self.points = []
-        super().__init__()
-
-    def connect(self):
-        return True
-
-    def request_uuid(self):
-        return "maamcp-coordinate-test"
-
-    def screencap(self):
-        return self.image
-
-    def touch_down(self, contact, x, y, pressure):
-        self.points.append((x, y))
-        return True
-
-    def touch_up(self, contact):
-        return True
+from tests.synthetic_controller import ImageController
 
 
 @pytest.fixture
@@ -373,14 +349,14 @@ def test_ocr_region_contract_without_model(monkeypatch, image_controller):
 
 @pytest.mark.integration
 def test_region_ocr_excludes_neighbor_and_returns_global_boxes(
-    monkeypatch, image_controller
+    monkeypatch, image_controller, ocr_model_resource
 ):
-    resource_dir = get_resource_dir()
-    model_dir = resource_dir / "model" / "ocr"
-    if not all(
-        (model_dir / name).is_file() for name in ("det.onnx", "rec.onnx", "keys.txt")
-    ):
-        pytest.skip("Local OCR model is not installed")
+    resource_dir = ocr_model_resource
+    from maa_mcp.download import check_ocr_files_exist
+    monkeypatch.setattr(
+        vision, "check_ocr_files_exist",
+        lambda: check_ocr_files_exist(resource_dir / "model" / "ocr"),
+    )
 
     cid, controller = image_controller
     image = np.full((720, 1280, 3), 255, dtype=np.uint8)

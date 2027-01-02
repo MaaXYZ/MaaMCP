@@ -58,7 +58,7 @@ When a TemplateMatch / OCR / ColorMatch node isn't reliable, iterate this loop (
 7. If `mean_score` < 0.85 or `successes < iterations`: tighten ROI (smaller `region`), raise `threshold`, or refresh the template with a fresh capture — try candidate values via `pipeline_override={"<name>": {"roi": [...], "threshold": ...}}` first (no file edits), then write the winning values back into the pipeline JSON
 8. Repeat 2-7 until stable
 
-For MaaMCP-side pipeline infra testing, see `tests/test_dbg_pipeline.py` (gated by `@pytest.mark.integration`; skips if `MaaDbgControlUnit` DLL isn't shipped).
+For MaaMCP-side pipeline infra testing, see `tests/test_dbg_pipeline.py` (native `CustomController`, no debug DLL required). The mandatory native test profile `MAA_NATIVE_E2E=1` requires `MAA_OCR_MODEL_ARCHIVE` pointing to the official SHA-256-pinned `ppocr_v5-zh_cn.zip` and runs the real TCP Agent callback/stop/reconnect test; missing or invalid model input fails the gate.
 
 
 ## Localization
