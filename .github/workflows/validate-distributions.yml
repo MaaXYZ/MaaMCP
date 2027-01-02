@@ -53,7 +53,7 @@ jobs:
         run: |
           # Only the explicit, non-production TestPyPI witness may override VCS.
           if [[ -n "$REHEARSAL_VERSION" ]]; then
-            export SETUPTOOLS_SCM_PRETEND_VERSION_FOR_MAA_MCP="$REHEARSAL_VERSION"
+            export SETUPTOOLS_SCM_PRETEND_VERSION="$REHEARSAL_VERSION"
           fi
           python -m build --outdir artifact/dist
           python -m twine check --strict artifact/dist/*
