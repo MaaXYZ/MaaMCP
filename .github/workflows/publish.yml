@@ -31,6 +31,7 @@ jobs:
       version: ${{ steps.select.outputs.version }}
       rehearsal: ${{ steps.select.outputs.rehearsal }}
       destination: ${{ steps.select.outputs.destination }}
+      prerelease: ${{ steps.select.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -109,38 +110,22 @@ jobs:
           packages-dir: artifact/dist/
           repository-url: https://test.pypi.org/legacy/
 
-  github-release:
-    name: GitHub Release (after PyPI succeeds)
+  changelog:
+    name: Generate changelog (after PyPI succeeds)
     needs: [selection, validate, publish-to-pypi]
     if: github.event_name == 'push' && needs.selection.outputs.destination == 'pypi'
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
       pull-requests: read
+    outputs:
+      body: ${{ steps.git-cliff.outputs.content || steps.fallback.outputs.body }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.selection.outputs.source }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: python-package-distributions
-          path: artifact
-      - name: Verify exact tested bytes
-        working-directory: artifact
-        run: sha256sum --check SHA256SUMS
-      - name: Determine release type
-        id: meta
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        shell: bash
-        run: |
-          if [[ "$RELEASE_TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]; then
-            echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
-          fi
       - name: Generate a changelog
         uses: orhun/git-cliff-action@v4
         id: git-cliff
@@ -149,7 +134,7 @@ jobs:
           config: .github/cliff.toml
           args: >-
             -vv --current --strip header
-            ${{ steps.meta.outputs.is_prerelease == 'false' && '--tag-pattern "^v[0-9]+[.][0-9]+[.][0-9]+$"' || '' }}
+            ${{ needs.selection.outputs.prerelease == 'false' && '--tag-pattern "^v[0-9]+([.][0-9]+)+([.]post[0-9]+)?$"' || '' }}
         env:
           OUTPUT: CHANGES.md
           GITHUB_REPO: ${{ github.repository }}
@@ -174,11 +159,27 @@ jobs:
             echo '```'
             echo 'CHANGES_EOF'
           } >> "$GITHUB_OUTPUT"
+
+  github-release:
+    name: GitHub Release (after PyPI succeeds)
+    needs: [selection, validate, publish-to-pypi, changelog]
+    if: github.event_name == 'push' && needs.selection.outputs.destination == 'pypi'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-package-distributions
+          path: artifact
+      - name: Verify exact tested bytes
+        working-directory: artifact
+        run: sha256sum --check SHA256SUMS
       - name: GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          prerelease: ${{ steps.meta.outputs.is_prerelease == 'true' }}
-          body: ${{ steps.git-cliff.outputs.content || steps.fallback.outputs.body }}
+          prerelease: ${{ needs.selection.outputs.prerelease == 'true' }}
+          body: ${{ needs.changelog.outputs.body }}
           files: artifact/dist/*
           fail_on_unmatched_files: true

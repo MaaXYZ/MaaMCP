@@ -132,8 +132,9 @@ __工作流程__：
 __生命周期约束__：
 
 - `run_pipeline` 在 `start_agent=True`（默认）时自动启 agent。
-- `stop_pipeline(controller_id)` 原子地：OCR 循环 → `tasker.post_stop().wait()` → `AgentClient.disconnect()` → 子进程 `terminate()`（3s 宽限）→ `kill()` → 注册表清理。
-- `atexit` 注册 `agent_supervisor.shutdown_all()` 作为最后兜底。
+- `stop_pipeline(controller_id)` 原子地：OCR 循环 → `tasker.post_stop()`（有界状态轮询）→ `AgentClient.disconnect()` → 子进程 `terminate()`（3s 宽限）→ `kill()` → 注册表清理。
+- 若 3 秒内无法确认原生停止，保留 controller、Tasker 和 Agent 以供重试；返回 `tasker_stopped=false`、`registry_cleaned=false`，停止完成前拒绝新 pipeline 提交。重试时复用未完成的 stop job，不重复投递；若子进程退出无法确认，也保留注册表信息以供重试。
+- `atexit` 注册 `agent_supervisor.shutdown_all()` 作为最后兜底。与运行中的 stop 不同，解释器退出后无法重试；若此前清理未确认，将尽力终止仍受管理的 Agent 子进程，但不主动断开可能仍处于活动状态的原生 Tasker。
 
 __Agent 配置 schema__（从 `interface.json` 读）：
 

@@ -28,6 +28,11 @@ def select(event: str, ref_type: str, ref_name: str,
     raise ValueError("invalid manual destination")
 
 
+def is_prerelease(version: str) -> bool:
+    """PEP 440 post-releases are stable; alpha/beta/rc/dev are prereleases."""
+    return Version(version).is_prerelease if version else False
+
+
 def git(*args: str) -> str:
     return subprocess.check_output(["git", *args], text=True).strip()
 
@@ -48,7 +53,8 @@ def main() -> None:
         subprocess.run(["git", "merge-base", "--is-ancestor", source, "origin/main"], check=True)
     with open(e["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
         for key, value in (("source", source), ("version", version),
-                           ("rehearsal", rehearsal), ("destination", destination)):
+                           ("rehearsal", rehearsal), ("destination", destination),
+                           ("prerelease", str(is_prerelease(version)).lower())):
             f.write(f"{key}={value}\n")
 
 

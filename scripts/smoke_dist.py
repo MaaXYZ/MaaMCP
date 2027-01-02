@@ -91,7 +91,9 @@ class StdioSession:
         self.sequence = 0
         self.stderr = tempfile.TemporaryFile()
         try:
-            self.child = subprocess.Popen([str(executable)], cwd=cwd, env=env, stdin=subprocess.PIPE,
+            # The executable is a fixed console entrypoint in our own clean venv;
+            # all subprocess calls use a direct argv, not shell evaluation.
+            self.child = subprocess.Popen([str(executable)], shell=False, cwd=cwd, env=env, stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, stderr=self.stderr)
         except BaseException:
             self.stderr.close()
@@ -237,7 +239,7 @@ def smoke_entry(executable, cwd, env, version, timeout, pipeline_server, data_di
         check_schema(tools, "run_pipeline", required=("controller_id", "pipeline_path"), optional=("timeout_seconds", "pipeline_override"))
         fixture = data_dir / "pipelines" / "smoke.json"
         expected_pipeline = {"Smoke": {"recognition": "DirectHit", "action": "DoNothing"}}
-        fixture.parent.mkdir(exist_ok=True)
+        fixture.parent.mkdir(parents=True, exist_ok=True)
         fixture.write_text(json.dumps(expected_pipeline), encoding="utf-8")
         outside = cwd / "outside.json"
         outside.write_text(json.dumps(expected_pipeline), encoding="utf-8")
@@ -271,8 +273,8 @@ def smoke_artifact(artifact, version, root, timeout):
     venv.EnvBuilder(with_pip=True).create(venv_dir)
     scripts = venv_dir / ("Scripts" if os.name == "nt" else "bin")
     python = scripts / ("python.exe" if os.name == "nt" else "python")
-    subprocess.run([str(python), "-m", "pip", "install", str(artifact)], cwd=cwd, env=env, check=True, timeout=600)
-    subprocess.run([str(python), "-m", "pip", "check"], cwd=cwd, env=env, check=True, timeout=120)
+    subprocess.run([str(python), "-m", "pip", "install", str(artifact)], cwd=cwd, env=env, shell=False, check=True, timeout=600)
+    subprocess.run([str(python), "-m", "pip", "check"], cwd=cwd, env=env, shell=False, check=True, timeout=120)
     # Verify the distribution and import resolve inside the clean venv, and that
     # platformdirs is redirecting all server writes to our disposable home.
     probe = '''import importlib.metadata as m, json, pathlib, sys
@@ -281,7 +283,7 @@ from maa_mcp.paths import get_data_dir
 print(json.dumps({"version": m.version("maa-mcp"), "module_version": maa_mcp.__version__,
 "module": str(pathlib.Path(maa_mcp.__file__).resolve()), "prefix": sys.prefix,
 "data_dir": str(get_data_dir().resolve()), "scripts": {e.name: e.value for e in m.distribution("maa-mcp").entry_points if e.group == "console_scripts"}}))'''
-    report = json.loads(subprocess.check_output([str(python), "-c", probe], cwd=cwd, env=env, timeout=120))
+    report = json.loads(subprocess.check_output([str(python), "-c", probe], cwd=cwd, env=env, shell=False, timeout=120))
     require(report["version"] == report["module_version"] == version, f"Installed version mismatch: {report!r}")
     require(Path(report["module"]).is_relative_to(venv_dir.resolve()), f"Source import leaked: {report!r}")
     require(Path(report["prefix"]).resolve() == venv_dir.resolve(), f"Unexpected Python environment: {report!r}")

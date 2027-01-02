@@ -133,8 +133,9 @@ __How it works__:
 __Lifecycle contract__:
 
 - `run_pipeline` auto-starts the agent when `start_agent=True` (default).
-- `stop_pipeline(controller_id)` atomically stops: OCR loop → `tasker.post_stop().wait()` → `AgentClient.disconnect()` → subprocess `terminate()` (3s grace) → `kill()` → registry cleanup.
-- `atexit` registers `agent_supervisor.shutdown_all()` as a final safety net.
+- `stop_pipeline(controller_id)` atomically stops: OCR loop → `tasker.post_stop()` (bounded status polling) → `AgentClient.disconnect()` → subprocess `terminate()` (3s grace) → `kill()` → registry cleanup.
+- If the native stop is not confirmed within 3 seconds, the controller, Tasker and Agent stay registered for a retry; the result has `tasker_stopped=false` and `registry_cleaned=false`. New pipeline submissions are rejected until stop finishes. A timed-out stop job is polled again on retry rather than reposted. If process exit cannot be confirmed, registry cleanup is also deferred.
+- `atexit` registers `agent_supervisor.shutdown_all()` as a final safety net. Unlike a live stop, interpreter exit has no retry caller, so an unconfirmed teardown tries to terminate the tracked child without disconnecting the possibly active native Tasker.
 
 __The agent config schema__ (read from `interface.json`):
 

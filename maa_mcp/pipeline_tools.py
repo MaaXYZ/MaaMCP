@@ -19,6 +19,7 @@ from typing import Any, List, Optional, Union
 from loguru import logger
 
 from maa_mcp.core import mcp, object_registry
+from maa_mcp.agent_supervisor import lifecycle_lock, stop_pending
 from maa_mcp.jsonc import loads as jsonc_loads
 from maa_mcp.paths import ensure_within_pipelines_dir, get_data_dir
 from maa_mcp.resource import (
@@ -1088,46 +1089,51 @@ def run_pipeline(
     except ValueError as e:
         return f"入口节点校验失败: {e}"
 
-    # 3. 获取或创建 Resource 和 Tasker
-    resource = get_or_create_resource()
-    if not resource:
-        return "获取 Resource 失败"
+    # Keep setup and submission atomic with stop; do not hold the lock while
+    # waiting for a running task, so stop can interrupt it.
+    with lifecycle_lock(controller_id):
+        if stop_pending(controller_id):
+            return "Tasker 停止尚未确认，请先重试 stop_pipeline(controller_id)"
+        # 3. 获取或创建 Resource 和 Tasker
+        resource = get_or_create_resource()
+        if not resource:
+            return "获取 Resource 失败"
 
-    # 4. 原子写入：单次 override_pipeline
-    if not resource.override_pipeline(merged):
-        return (
-            "override_pipeline 写入失败，Resource 状态可能已变更，"
-            "建议调用 clear_pipeline_resources() 重置后再试"
-        )
-
-    tasker = get_or_create_tasker(controller_id)
-    if not tasker:
-        return "获取 Tasker 失败，请确保 controller_id 有效"
-
-    # 5. 自动启动 Agent 子进程（若 resource_path 指向的项目有 interface.json 声明）
-    if start_agent:
-        from maa_mcp.agent_supervisor import start as start_agent_supervised
-
-        controller = object_registry.get(controller_id)
-        try:
-            agent_ctx = start_agent_supervised(
-                resource_path=resource_path,
-                controller_id=controller_id,
-                resource=resource,
-                controller=controller,
-                tasker=tasker,
-            )
-        except Exception as e:  # noqa: BLE001
-            return f"Agent 启动失败: {e}（可设 start_agent=False 跳过）"
-        if agent_ctx is not None:
-            logger.info(
-                f"Agent 已就绪: controller_id={controller_id} "
-                f"identifier={agent_ctx.identifier}"
+        # 4. 原子写入：单次 override_pipeline
+        if not resource.override_pipeline(merged):
+            return (
+                "override_pipeline 写入失败，Resource 状态可能已变更，"
+                "建议调用 clear_pipeline_resources() 重置后再试"
             )
 
-    # 6. 执行任务（可选：单次 pipeline_override + 工具侧超时）
-    override_warnings = _unknown_override_nodes(override_dict, merged)
-    task_job = tasker.post_task(entry_node, override_dict)
+        tasker = get_or_create_tasker(controller_id)
+        if not tasker:
+            return "获取 Tasker 失败，请确保 controller_id 有效"
+
+        # 5. 自动启动 Agent 子进程（若 resource_path 指向的项目有 interface.json 声明）
+        if start_agent:
+            from maa_mcp.agent_supervisor import start as start_agent_supervised
+
+            controller = object_registry.get(controller_id)
+            try:
+                agent_ctx = start_agent_supervised(
+                    resource_path=resource_path,
+                    controller_id=controller_id,
+                    resource=resource,
+                    controller=controller,
+                    tasker=tasker,
+                )
+            except Exception as e:  # noqa: BLE001
+                return f"Agent 启动失败: {e}（可设 start_agent=False 跳过）"
+            if agent_ctx is not None:
+                logger.info(
+                    f"Agent 已就绪: controller_id={controller_id} "
+                    f"identifier={agent_ctx.identifier}"
+                )
+
+        # 6. 执行任务（可选：单次 pipeline_override + 工具侧超时）
+        override_warnings = _unknown_override_nodes(override_dict, merged)
+        task_job = tasker.post_task(entry_node, override_dict)
     task_detail, timed_out = _wait_task_with_timeout(
         tasker, task_job, timeout_seconds
     )
@@ -1217,7 +1223,7 @@ def clear_pipeline_resources() -> dict | str:
 
     关闭顺序（保证不留孤儿）：
     1. pipeline_state.stop() — 停 OCR 截图循环（若在跑）
-    2. tasker.post_stop().wait() — 终止 MaaFramework 后台任务
+    2. tasker.post_stop() — 有界轮询确认 MaaFramework 后台任务终止；未确认时保留注册表及 Agent，允许重试
     3. AgentClient.disconnect() — 优雅通知 agent 子进程退出
     4. 子进程 terminate() → 等 3s → kill()
     5. Windows JobObject 兜底（任何逃逸的子进程都会被 OS 杀掉）
@@ -1486,29 +1492,36 @@ def _benchmark_node_impl(
             )
     override_warnings = _unknown_override_nodes(override_dict, merged)
 
-    # 2) Resource + Tasker
-    if resource_path:
-        add_resource_path(resource_path)
-    resource = get_or_create_resource()
-    if not resource:
-        return "获取 Resource 失败"
-    tasker = get_or_create_tasker(controller_id)
-    if not tasker:
-        return "获取 Tasker 失败，请确保 controller_id 有效"
+    with lifecycle_lock(controller_id):
+        if stop_pending(controller_id):
+            return "Tasker 停止尚未确认，请先重试 stop_pipeline(controller_id)"
+        # 2) Resource + Tasker
+        if resource_path:
+            add_resource_path(resource_path)
+        resource = get_or_create_resource()
+        if not resource:
+            return "获取 Resource 失败"
+        tasker = get_or_create_tasker(controller_id)
+        if not tasker:
+            return "获取 Tasker 失败，请确保 controller_id 有效"
 
-    # 3) Override pipeline
-    try:
-        override = _build_benchmark_override(entry_node, node, merged)
-    except ValueError as e:
-        return f"override pipeline 构造失败: {e}"
-    if not resource.override_pipeline(override):
-        return "override_pipeline 写入失败"
+        # 3) Override pipeline
+        try:
+            override = _build_benchmark_override(entry_node, node, merged)
+        except ValueError as e:
+            return f"override pipeline 构造失败: {e}"
+        if not resource.override_pipeline(override):
+            return "override_pipeline 写入失败"
 
     # 4) 跑 iterations（post_task 级 pipeline_override 按字段合并，不动 Resource）
     per_iter: List[tuple[Optional[float], List[dict], int]] = []
     for _ in range(iterations):
         start = time.perf_counter()
-        detail = tasker.post_task(entry_node, override_dict).wait().get()
+        with lifecycle_lock(controller_id):
+            if stop_pending(controller_id) or get_or_create_tasker(controller_id) is not tasker:
+                return "Tasker 已停止或变更，benchmark 已中止"
+            job = tasker.post_task(entry_node, override_dict)
+        detail = job.wait().get()
         elapsed_ms = int(round((time.perf_counter() - start) * 1000))
         target_detail = None
         if detail and getattr(detail, "nodes", None):

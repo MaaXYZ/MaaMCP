@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -27,6 +28,7 @@ from maa_mcp.agent_supervisor import (
     _build_subprocess_cmd,
     _gen_identifier,
     _lock,
+    _pending_stop_jobs,
     load_agent_config,
     shutdown_all,
     start,
@@ -178,6 +180,16 @@ class TestLoadAgentConfig:
         assert load_agent_config(str(tmp_path)) is None
 
 
+def _status(*, succeeded=False, pending=False, running=False):
+    return SimpleNamespace(succeeded=succeeded, pending=pending, running=running)
+
+
+def _completed_tasker():
+    tasker = MagicMock()
+    tasker.post_stop.return_value.status = _status(succeeded=True)
+    return tasker
+
+
 @pytest.mark.unit
 class TestStopOrder:
     """验证 stop() 内部调用顺序：tasker → client → proc → registry。"""
@@ -186,19 +198,22 @@ class TestStopOrder:
         # 清空全局状态防止跨测试干扰
         with _lock:
             _agents.clear()
+            _pending_stop_jobs.clear()
 
     def teardown_method(self):
         with _lock:
             _agents.clear()
+            _pending_stop_jobs.clear()
 
     def test_stop_calls_tasker_first(self):
         from maa_mcp.core import object_registry
 
         controller_id = "ctrl_test_order_1"
-        tasker = MagicMock()
+        tasker = _completed_tasker()
         client = MagicMock()
         proc = MagicMock(spec=subprocess.Popen)
         proc.wait.return_value = 0  # terminate 立即完成
+        proc.poll.side_effect = [None, 0]
         ctx = AgentContext(
             controller_id=controller_id,
             config=MagicMock(spec=AgentConfig),
@@ -213,14 +228,14 @@ class TestStopOrder:
         call_order: list = []
         stop_job = MagicMock()
         tasker.post_stop.side_effect = lambda: (call_order.append("tasker"), stop_job)[1]
-        stop_job.wait.side_effect = lambda: (call_order.append("wait"), stop_job)[1]
-        stop_job.succeeded = True
-        client.disconnect.side_effect = lambda: call_order.append("client")
+        from unittest.mock import PropertyMock
+        type(stop_job).status = PropertyMock(side_effect=lambda: (call_order.append("status"), _status(succeeded=True))[1])
+        client.disconnect.side_effect = lambda: (call_order.append("client"), True)[1]
         proc.terminate.side_effect = lambda: call_order.append("proc")
 
         result = stop(controller_id, grace_seconds=0.1)
 
-        assert call_order == ["tasker", "wait", "client", "proc"]
+        assert call_order == ["tasker", "status", "client", "proc"]
         assert result["tasker_stopped"] is True
         assert result["client_disconnected"] is True
         assert result["process_killed"] is True
@@ -235,13 +250,13 @@ class TestStopOrder:
         controller_id = "ctrl_test_no_agent"
         # 注册一个 fake controller
         object_registry.register_by_name(controller_id, MagicMock())
-        tasker = MagicMock()
-        tasker.post_stop.return_value.wait.return_value.succeeded = True
+        tasker = _completed_tasker()
+        tasker.post_stop.return_value.status = _status(succeeded=True)
         object_registry.register_by_name(f"_tasker_{controller_id}", tasker)
 
         result = stop(controller_id, grace_seconds=0.1)
 
-        # post_stop().wait() 会调，但 client/proc 步骤跳过
+        # post_stop() 状态会轮询，但 client/proc 步骤跳过
         assert result["tasker_stopped"] is True
         assert result["client_disconnected"] is False
         assert result["process_killed"] is False
@@ -252,11 +267,11 @@ class TestStopOrder:
         from maa_mcp.core import object_registry
 
         controller_id = "ctrl_test_failed_stop"
-        tasker = MagicMock()
+        tasker = _completed_tasker()
         if raises:
-            tasker.post_stop.return_value.wait.side_effect = RuntimeError("stop failed")
+            tasker.post_stop.side_effect = RuntimeError("stop failed")
         else:
-            tasker.post_stop.return_value.wait.return_value.succeeded = False
+            tasker.post_stop.return_value.status = _status()
         client = MagicMock()
         proc = MagicMock(spec=subprocess.Popen)
         ctx = AgentContext(controller_id, MagicMock(spec=AgentConfig), "id", client, proc)
@@ -265,11 +280,87 @@ class TestStopOrder:
         object_registry.register_by_name(f"_tasker_{controller_id}", tasker)
         result = stop(controller_id, grace_seconds=0.1)
         assert result["tasker_stopped"] is False
-        assert result["client_disconnected"] is True
-        assert result["process_killed"] is True
-        assert result["registry_cleaned"] is True
-        client.disconnect.assert_called_once()
-        proc.terminate.assert_called_once()
+        assert not result["client_disconnected"]
+        assert not result["process_killed"]
+        assert not result["registry_cleaned"]
+        assert object_registry.get(f"_tasker_{controller_id}") is tasker
+        assert _agents[controller_id] is ctx
+        client.disconnect.assert_not_called()
+        proc.terminate.assert_not_called()
+        tasker.post_stop.side_effect = None
+        tasker.post_stop.return_value.status = _status(succeeded=True)
+        proc.poll.return_value = 0
+        assert stop(controller_id)["registry_cleaned"]
+
+    def test_pending_stop_is_bounded_and_retried_without_reposting(self):
+        from maa_mcp.core import object_registry
+        from maa_mcp.agent_supervisor import stop_pending
+
+        cid = "test_pending_stop"
+        tasker = _completed_tasker()
+        job = tasker.post_stop.return_value
+        job.status = _status(running=True)
+        object_registry.register_by_name(cid, object())
+        object_registry.register_by_name(f"_tasker_{cid}", tasker)
+        begin = time.monotonic()
+        result = stop(cid, stop_timeout_seconds=0.02)
+        assert time.monotonic() - begin < 1
+        assert not result["tasker_stopped"] and not result["registry_cleaned"]
+        assert stop_pending(cid)
+        assert object_registry.get(cid) is not None
+        assert object_registry.get(f"_tasker_{cid}") is tasker
+        job.wait.assert_not_called()
+        job.status = _status(succeeded=True)
+        result = stop(cid, stop_timeout_seconds=0.02)
+        assert result["tasker_stopped"] and result["registry_cleaned"]
+        tasker.post_stop.assert_called_once()
+        assert not stop_pending(cid)
+
+    def test_process_exit_unconfirmed_retains_registry(self):
+        from maa_mcp.core import object_registry
+
+        cid = "test_no_process_exit"
+        tasker = _completed_tasker()
+        client = MagicMock()
+        proc = MagicMock(spec=subprocess.Popen)
+        proc.poll.return_value = None
+        proc.wait.side_effect = subprocess.TimeoutExpired("test", 0.1)
+        _agents[cid] = AgentContext(cid, MagicMock(spec=AgentConfig), "id", client, proc)
+        object_registry.register_by_name(cid, object())
+        object_registry.register_by_name(f"_tasker_{cid}", tasker)
+        outcome = stop(cid, grace_seconds=0.01)
+        assert outcome["tasker_stopped"]
+        assert not outcome["process_killed"] and not outcome["registry_cleaned"]
+        assert cid in _agents and object_registry.get(cid) is not None
+        proc.poll.return_value = 0
+        assert stop(cid)["registry_cleaned"]
+
+    def test_exit_fallback_terminates_child_when_native_stop_unconfirmed(self):
+        from maa_mcp.core import object_registry
+
+        cid = "ctrl_test_exit_fallback"
+        key = f"_tasker_{cid}"
+        tasker = MagicMock()
+        tasker.post_stop.return_value.status = _status()  # failed, not pending
+        proc = MagicMock(spec=subprocess.Popen)
+        proc.poll.side_effect = [None, 0]
+        proc.wait.return_value = 0
+        client = MagicMock()
+        ctx = AgentContext(cid, MagicMock(spec=AgentConfig), "id", client, proc)
+        object_registry.register_by_name(cid, object())
+        object_registry.register_by_name(key, tasker)
+        with _lock:
+            _agents[cid] = ctx
+        try:
+            shutdown_all()
+            proc.terminate.assert_called_once()
+            client.disconnect.assert_not_called()
+            assert ctx.stopped and cid not in _agents
+            # Do not falsely claim a successful native teardown.
+            assert object_registry.get(key) is tasker
+        finally:
+            object_registry.unregister(key)
+            object_registry.unregister(cid)
 
     def test_stop_does_not_raise_when_proc_already_dead(self):
         from maa_mcp.core import object_registry
@@ -279,6 +370,7 @@ class TestStopOrder:
         proc = MagicMock(spec=subprocess.Popen)
         # proc.terminate 抛 ProcessLookupError（已死）
         proc.terminate.side_effect = ProcessLookupError("already dead")
+        proc.poll.side_effect = [None, 0]
         ctx = AgentContext(
             controller_id=controller_id,
             config=MagicMock(spec=AgentConfig),
@@ -288,7 +380,7 @@ class TestStopOrder:
         )
         with _lock:
             _agents[controller_id] = ctx
-        object_registry.register_by_name(f"_tasker_{controller_id}", MagicMock())
+        object_registry.register_by_name(f"_tasker_{controller_id}", _completed_tasker())
         object_registry.register_by_name(controller_id, MagicMock())
 
         result = stop(controller_id, grace_seconds=0.1)
@@ -304,6 +396,7 @@ class TestStopOrder:
         proc = MagicMock(spec=subprocess.Popen)
         # terminate 后 wait 超时
         proc.wait.side_effect = [subprocess.TimeoutExpired("cmd", 0.1), 0]
+        proc.poll.side_effect = [None, 0]
         # kill 正常返回
         ctx = AgentContext(
             controller_id=controller_id,
@@ -314,7 +407,7 @@ class TestStopOrder:
         )
         with _lock:
             _agents[controller_id] = ctx
-        object_registry.register_by_name(f"_tasker_{controller_id}", MagicMock())
+        object_registry.register_by_name(f"_tasker_{controller_id}", _completed_tasker())
         object_registry.register_by_name(controller_id, MagicMock())
 
         result = stop(controller_id, grace_seconds=0.1)

@@ -7,13 +7,14 @@ import zipfile
 import pytest
 
 from scripts.release_manifest import manifest_text, verify_metadata
-from scripts.release_selection import select
+from scripts.release_selection import is_prerelease, select
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize("event,ref_type,ref_name,manual,version,expected", [
     ("push", "tag", "v1.4.0", "", "", ("pypi", "1.4.0", "")),
     ("push", "tag", "v1.4.0-beta.1", "", "", ("pypi", "1.4.0b1", "")),
+    ("push", "tag", "v1.4.0.post1", "", "", ("pypi", "1.4.0.post1", "")),
     ("workflow_dispatch", "branch", "main", "validate", "", ("validate", "", "")),
     ("workflow_dispatch", "tag", "v1.4.0", "validate", "", ("validate", "1.4.0", "")),
     ("workflow_dispatch", "branch", "main", "testpypi", "1.4.0rc1",
@@ -36,6 +37,15 @@ def test_release_selection(event, ref_type, ref_name, manual, version, expected)
 def test_release_selection_rejects_unsafe_routes(event, ref_type, ref_name, manual, version):
     with pytest.raises(ValueError):
         select(event, ref_type, ref_name, manual, version)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("version,expected", [
+    ("1.4.0", False), ("1.4.0.post1", False), ("1.4.0rc1", True),
+    ("1.4.0.dev1", True), ("1.4.0b2", True), ("", False),
+])
+def test_release_classification(version, expected):
+    assert is_prerelease(version) is expected
 
 
 def _write_dist(root: Path, wheel_ver="1.4.0", sdist_ver="1.4.0", metadata_ver=None):
