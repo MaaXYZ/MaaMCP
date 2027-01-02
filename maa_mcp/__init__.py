@@ -1,7 +1,7 @@
 """
 MaaMCP - MCP server based on MaaFramework
 
-Provides Android and Windows desktop automation capabilities for AI assistants.
+Provides Android, Windows and PlayCover automation capabilities for AI assistants.
 """
 
 try:

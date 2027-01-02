@@ -7,7 +7,8 @@ from maa.controller import Win32Controller
 from maa_mcp.core import (
     mcp,
     object_registry,
-    controller_info_registry,
+    connect_controller,
+    validate_target_short_side,
     ControllerInfo,
     ControllerType,
 )
@@ -112,10 +113,7 @@ def connect_window(
     keyboard_method: str = "PostMessage",
     target_short_side: Optional[int] = 720,
 ) -> Optional[str]:
-    if target_short_side is not None and (
-        type(target_short_side) is not int or target_short_side <= 0
-    ):
-        raise ValueError("target_short_side must be a positive integer or None")
+    validate_target_short_side(target_short_side)
     window: DesktopWindow | None = object_registry.get(window_name)
     if not window:
         return None
@@ -136,28 +134,16 @@ def connect_window(
         mouse_method=mouse_enum,
         keyboard_method=keyboard_enum,
     )
-    if target_short_side is None:
-        configured = window_controller.set_screenshot_use_raw_size(True)
-    else:
-        configured = window_controller.set_screenshot_target_short_side(target_short_side)
-    if not configured:
-        return None
-
-    if not window_controller.post_connection().wait().succeeded:
-        return None
-    controller_id = object_registry.register(window_controller)
-
     connection_params = {
         "hwnd": window.hwnd,
         "screencap_method": screencap_method,
         "mouse_method": mouse_method,
         "keyboard_method": keyboard_method,
-        "target_short_side": target_short_side,
     }
 
-    controller_info_registry[controller_id] = ControllerInfo(
+    info = ControllerInfo(
         controller_type=ControllerType.WIN32,
         connection_params=connection_params,
         keyboard_method=keyboard_method,
     )
-    return controller_id
+    return connect_controller(window_controller, info, target_short_side)

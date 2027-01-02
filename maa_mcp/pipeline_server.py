@@ -19,6 +19,7 @@ from maa_mcp.core import mcp, controller_info_registry, object_registry
 
 # 导入功能模块以注册基础工具
 import maa_mcp.adb
+import maa_mcp.playcover
 import maa_mcp.win32
 import maa_mcp.vision
 import maa_mcp.control
@@ -251,7 +252,7 @@ def _get_pipeline_status_impl() -> Dict[str, Any]:
     启动后台监控流水线，持续对设备屏幕进行截图+OCR 并缓存 OCR 结果。
 
     参数：
-    - controller_id: 控制器 ID，由 connect_adb_device() 或 connect_window() 返回
+    - controller_id: 控制器 ID，由 connect_adb_device()、connect_window() 或 connect_playcover() 返回
     - fps: 截图帧率（默认 2.0），控制每秒 OCR 次数
 
     返回值：

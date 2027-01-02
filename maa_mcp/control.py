@@ -10,11 +10,11 @@ from maa_mcp.core import mcp, object_registry, controller_info_registry, Control
     在设备屏幕上执行单点点击操作，支持长按。
 
     参数：
-    - controller_id: 控制器 ID，由 connect_adb_device() 或 connect_window() 返回
+    - controller_id: 控制器 ID，由 connect_adb_device()、connect_window() 或 connect_playcover() 返回
     - x: 目标点的 X 坐标（像素，整数）
     - y: 目标点的 Y 坐标（像素，整数）
     - button: 按键编号，默认为 0
-      - ADB 控制器：手指编号（0 为第一根手指）
+      - ADB / PlayCover 控制器：手指编号（0 为第一根手指）
       - Win32 控制器：鼠标按键（0=左键, 1=右键, 2=中键）
     - duration: 按下持续时间（毫秒），默认为 50；设置较大值可实现长按
 
@@ -55,11 +55,11 @@ def click(
     在设备屏幕上执行双击操作。
 
     参数：
-    - controller_id: 控制器 ID，由 connect_adb_device() 或 connect_window() 返回
+    - controller_id: 控制器 ID，由 connect_adb_device()、connect_window() 或 connect_playcover() 返回
     - x: 目标点的 X 坐标（像素，整数）
     - y: 目标点的 Y 坐标（像素，整数）
     - button: 按键编号，默认为 0
-      - ADB 控制器：手指编号（0 为第一根手指）
+      - ADB / PlayCover 控制器：手指编号（0 为第一根手指）
       - Win32 控制器：鼠标按键（0=左键, 1=右键, 2=中键）
     - duration: 每次按下的持续时间（毫秒），默认为 50
     - interval: 两次点击之间的间隔时间（毫秒），默认为 100
@@ -104,11 +104,11 @@ def double_click(
     在设备屏幕上执行手势滑动操作，模拟手指从起始点滑动到终点。
 
     使用建议：
-    - ADB（Android 设备/模拟器）场景下，如需滚动/翻页，优先使用 swipe()
+    - ADB / PlayCover 场景下，如需滚动/翻页，优先使用 swipe()
     - Windows（桌面窗口）场景下，如需滚动列表/页面，优先使用 scroll()；仅在需要拖拽/滑动手势时使用 swipe()
 
     参数：
-    - controller_id: 控制器 ID，由 connect_adb_device() 或 connect_window() 返回
+    - controller_id: 控制器 ID，由 connect_adb_device()、connect_window() 或 connect_playcover() 返回
     - start_x: 起始点的 X 坐标（像素，整数）
     - start_y: 起始点的 Y 坐标（像素，整数）
     - end_x: 终点的 X 坐标（像素，整数）
@@ -149,7 +149,7 @@ def swipe(
 @mcp.tool(
     name="input_text",
     description="""
-    在设备屏幕上执行输入文本操作。
+    在设备屏幕上执行输入文本操作。PlayCover 不支持此操作。
 
     参数：
     - controller_id: 控制器 ID，由 connect_adb_device() 或 connect_window() 返回
@@ -175,13 +175,16 @@ def input_text(controller_id: str, text: str) -> bool:
     controller = object_registry.get(controller_id)
     if not controller:
         return False
+    info = controller_info_registry.get(controller_id)
+    if info and info.controller_type == ControllerType.PLAYCOVER:
+        return False
     return controller.post_input_text(text).wait().succeeded
 
 
 @mcp.tool(
     name="click_key",
     description="""
-    在设备屏幕上执行按键点击操作，支持长按。
+    在设备屏幕上执行按键点击操作，支持长按。PlayCover 不支持此操作。
 
     参数：
     - controller_id: 控制器 ID，由 connect_adb_device() 或 connect_window() 返回
@@ -218,6 +221,9 @@ def input_text(controller_id: str, text: str) -> bool:
 def click_key(controller_id: str, key: int, duration: int = 50) -> bool:
     controller = object_registry.get(controller_id)
     if not controller:
+        return False
+    info = controller_info_registry.get(controller_id)
+    if info and info.controller_type == ControllerType.PLAYCOVER:
         return False
     if not controller.post_key_down(key).wait().succeeded:
         return False
@@ -260,6 +266,8 @@ def keyboard_shortcut(
     # 检查控制器类型和配置
     info = controller_info_registry.get(controller_id)
     if info:
+        if info.controller_type == ControllerType.PLAYCOVER:
+            return "PlayCover 不支持键盘输入。"
         if info.controller_type == ControllerType.ADB:
             return "keyboard_shortcut 不支持 ADB 控制器，该方法仅适用于 Windows 窗口控制器。请使用 click_key 进行单个按键操作。"
         if (
@@ -316,6 +324,8 @@ def scroll(controller_id: str, x: int, y: int) -> Union[bool, str]:
 
     # 检查控制器类型
     info = controller_info_registry.get(controller_id)
+    if info and info.controller_type == ControllerType.PLAYCOVER:
+        return "PlayCover 不支持滚轮，请使用 swipe 进行滑动操作。"
     if info and info.controller_type == ControllerType.ADB:
         return "scroll 不支持 ADB 控制器，该方法仅适用于 Windows 窗口控制器。请使用 swipe 进行滑动操作。"
 

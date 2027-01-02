@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "maa-mcp"
 dynamic = ["version"]
-description = "MCP server based on MaaFramework, providing Android and Windows desktop automation capabilities for AI assistants"
+description = "MCP server based on MaaFramework, providing Android, Windows and PlayCover automation capabilities for AI assistants"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
 requires-python = ">=3.10"
