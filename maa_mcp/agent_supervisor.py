@@ -453,10 +453,11 @@ def stop(controller_id: str, grace_seconds: float = 3.0) -> dict:
     tasker = object_registry.get(tasker_key)
     if tasker is not None:
         try:
-            tasker.stop()
-            result["tasker_stopped"] = True
+            result["tasker_stopped"] = bool(tasker.post_stop().wait().succeeded)
+            if not result["tasker_stopped"]:
+                logger.warning("tasker.post_stop 失败: stop job did not succeed")
         except Exception as e:  # noqa: BLE001
-            logger.warning(f"tasker.stop 失败: {e}")
+            logger.warning(f"tasker.post_stop 失败: {e}")
 
     # 2) Agent client disconnect + 子进程 terminate
     with _lock:

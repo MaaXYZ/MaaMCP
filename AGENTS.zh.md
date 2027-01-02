@@ -58,7 +58,7 @@ TemplateMatch / OCR / ColorMatch 节点不稳定时，按这个循环迭代（is
 7. `mean_score < 0.85` 或 `successes < iterations`：收紧 ROI（缩 `region`）、抬高 `threshold`、或重新截一张更准的模板——先用 `pipeline_override={"<name>": {"roi": [...], "threshold": ...}}` 免改文件试参，确定后再把最终值写回 pipeline JSON
 8. 重复 2-7 直到稳定
 
-MaaMCP 侧 pipeline infra 集成测试见 `tests/test_dbg_pipeline.py`（标 `@pytest.mark.integration`；缺 `MaaDbgControlUnit` DLL 时自动 skip）。
+MaaMCP 侧 pipeline infra 集成测试见 `tests/test_dbg_pipeline.py`（原生 `CustomController`，不依赖调试 DLL）。强制原生测试模式 `MAA_NATIVE_E2E=1` 要求 `MAA_OCR_MODEL_ARCHIVE` 指向官方 SHA-256 固定的 `ppocr_v5-zh_cn.zip`，并运行真实 TCP Agent 回调/停止/重连测试；模型缺失或校验失败即测试失败。
 
 
 ## 本地化

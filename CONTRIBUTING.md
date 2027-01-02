@@ -133,7 +133,7 @@ __How it works__:
 __Lifecycle contract__:
 
 - `run_pipeline` auto-starts the agent when `start_agent=True` (default).
-- `stop_pipeline(controller_id)` atomically stops: OCR loop → `tasker.stop()` → `AgentClient.disconnect()` → subprocess `terminate()` (3s grace) → `kill()` → registry cleanup.
+- `stop_pipeline(controller_id)` atomically stops: OCR loop → `tasker.post_stop().wait()` → `AgentClient.disconnect()` → subprocess `terminate()` (3s grace) → `kill()` → registry cleanup.
 - `atexit` registers `agent_supervisor.shutdown_all()` as a final safety net.
 
 __The agent config schema__ (read from `interface.json`):
@@ -163,6 +163,24 @@ OCR models and screenshots are stored in platform-specific directories:
 - Linux: `~/.local/share/MaaMCP/`
 
 ## Testing
+
+### Required pre-release validation
+
+PR/main CI and production releases reuse `.github/workflows/validate-distributions.yml`. The workflow builds one wheel/sdist pair from the exact source commit, checks metadata/version and SHA-256, then runs the suite and isolated install smoke tests for both distributions across Windows/Linux/macOS × Python 3.10–3.13. Smoke tests launch the actual `maa-mcp` / `maa-mcp-server` CLIs, perform an MCP stdio handshake, verify tool contracts and harmless calls, and check clean process shutdown without touching a real device.
+
+Run the mandatory native tests locally (requires permission for local Agent communication):
+
+```bash
+curl --fail --location --retry 3 https://download.maafw.xyz/MaaCommonAssets/OCR/ppocr_v5/ppocr_v5-zh_cn.zip -o /tmp/maamcp-ocr.zip
+MAA_NATIVE_E2E=1 MAA_OCR_MODEL_ARCHIVE=/tmp/maamcp-ocr.zip pytest tests/ -v -rs
+python -m build
+python scripts/smoke_dist.py --dist-dir dist
+```
+
+The tests verify the pinned SHA-256 of the OCR archive; a missing or changed archive fails mandatory validation. This mode requires native Pipeline/Agent/OCR tests, not a real device; stress tests remain opt-in. Use the appropriate environment variable syntax and temporary directory on Windows.
+
+Production PyPI publishing is triggered only by a pushed `v*` tag whose commit is on main, after the entire validation matrix passes against the same artifacts. GitHub Release creation follows successful PyPI publishing. A manual Actions run defaults to validation only (no publication or GitHub Release); explicitly choosing `testpypi` and a prerelease/dev version (e.g. `1.4.0rc1`) rehearses independently without publishing to production PyPI.
+
 
 ### Stress tests are opt-in — never auto-pick a window
 

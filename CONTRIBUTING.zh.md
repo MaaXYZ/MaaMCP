@@ -132,7 +132,7 @@ __工作流程__：
 __生命周期约束__：
 
 - `run_pipeline` 在 `start_agent=True`（默认）时自动启 agent。
-- `stop_pipeline(controller_id)` 原子地：OCR 循环 → `tasker.stop()` → `AgentClient.disconnect()` → 子进程 `terminate()`（3s 宽限）→ `kill()` → 注册表清理。
+- `stop_pipeline(controller_id)` 原子地：OCR 循环 → `tasker.post_stop().wait()` → `AgentClient.disconnect()` → 子进程 `terminate()`（3s 宽限）→ `kill()` → 注册表清理。
 - `atexit` 注册 `agent_supervisor.shutdown_all()` 作为最后兜底。
 
 __Agent 配置 schema__（从 `interface.json` 读）：
@@ -161,6 +161,24 @@ OCR 模型和截图存储在平台特定的目录中：
 - Linux：`~/.local/share/MaaMCP/`
 
 ## 测试
+
+### 发布前强制验收
+
+PR 和 main 的 CI、正式发布都复用 `.github/workflows/validate-distributions.yml`：从精确提交构建一次 wheel/sdist，核对 metadata、版本与 SHA-256。Windows/Linux/macOS × Python 3.10–3.13 跑全量测试及两个制品的独立安装冒烟。冒烟使用实际 `maa-mcp` / `maa-mcp-server` CLI，验证 MCP stdio 初始化、工具契约、无副作用调用和进程退出，不操作真机。
+
+本地执行强制原生测试（需允许本地 Agent 通信）：
+
+```bash
+curl --fail --location --retry 3 https://download.maafw.xyz/MaaCommonAssets/OCR/ppocr_v5/ppocr_v5-zh_cn.zip -o /tmp/maamcp-ocr.zip
+MAA_NATIVE_E2E=1 MAA_OCR_MODEL_ARCHIVE=/tmp/maamcp-ocr.zip pytest tests/ -v -rs
+python -m build
+python scripts/smoke_dist.py --dist-dir dist
+```
+
+OCR archive 的固定 SHA-256 由测试校验，缺失或内容变化会令强制验收失败。该模式要求真实 native Pipeline/Agent/OCR 测试，不依赖真实设备；压力测试始终保持显式启用。Windows 本地请使用对应环境变量写法及临时目录。
+
+发布只允许从 main 已包含的 `v*` tag 推送触发 PyPI，并且所有矩阵验收通过后才上传同一份制品；GitHub Release 在 PyPI 成功后创建。Actions 手动运行默认仅验证（不会发布、不会创建 GitHub Release），显式选择 `testpypi` 并提供预发布/dev 版本（例如 `1.4.0rc1`）可进行独立演练，不会向正式 PyPI 发布。
+
 
 ### 压力测试必须显式开启——绝不自动挑窗口
 

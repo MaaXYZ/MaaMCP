@@ -1,0 +1,128 @@
+name: Validate distributions
+
+on:
+  workflow_call:
+    inputs:
+      source_sha:
+        description: Exact source commit to build and test.
+        type: string
+        required: true
+      expected_version:
+        description: Required release/rehearsal version (empty for normal CI).
+        type: string
+        default: ""
+      rehearsal_version:
+        description: Explicit TestPyPI-only version override (empty for normal CI).
+        type: string
+        default: ""
+    outputs:
+      version:
+        description: Verified, normalized built version.
+        value: ${{ jobs.build.outputs.version }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build once and verify metadata
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: test "$(git rev-parse HEAD)" = "$(git rev-parse "${SOURCE_SHA}^{commit}")"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build tools
+        run: python -m pip install build twine packaging
+      - name: Build wheel and sdist
+        shell: bash
+        env:
+          REHEARSAL_VERSION: ${{ inputs.rehearsal_version }}
+        run: |
+          # Only the explicit, non-production TestPyPI witness may override VCS.
+          if [[ -n "$REHEARSAL_VERSION" ]]; then
+            export SETUPTOOLS_SCM_PRETEND_VERSION_FOR_MAA_MCP="$REHEARSAL_VERSION"
+          fi
+          python -m build --outdir artifact/dist
+          python -m twine check --strict artifact/dist/*
+      - name: Verify version and lock artifact bytes
+        id: verify
+        shell: bash
+        env:
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+        run: |
+          version=$(python scripts/release_manifest.py create artifact --expected-version "$EXPECTED_VERSION")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          cat artifact/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-package-distributions
+          path: artifact/
+          if-no-files-found: error
+
+  test:
+    name: Test on ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: test "$(git rev-parse HEAD)" = "$(git rev-parse "${SOURCE_SHA}^{commit}")"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest -e .
+      - name: Obtain the pinned OCR fixture archive
+        shell: bash
+        run: |
+          curl --fail --location --retry 3 --connect-timeout 30 --max-time 180 \
+            https://download.maafw.xyz/MaaCommonAssets/OCR/ppocr_v5/ppocr_v5-zh_cn.zip \
+            --output "$RUNNER_TEMP/maamcp-ocr.zip"
+      - name: Run tests (mandatory native Pipeline, OCR and Agent)
+        env:
+          MAA_STRESS: "0"
+          MAA_NATIVE_E2E: "1"
+          MAA_OCR_MODEL_ARCHIVE: ${{ runner.temp }}/maamcp-ocr.zip
+        run: python -m pytest tests/ -v -rs
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-package-distributions
+          path: artifact
+      - name: Verify exact artifact bytes
+        env:
+          EXPECTED_VERSION: ${{ needs.build.outputs.version }}
+        run: python scripts/release_manifest.py verify artifact --expected-version "$EXPECTED_VERSION"
+        shell: bash
+      - name: Smoke both installed distributions through the MCP stdio entrypoints
+        env:
+          EXPECTED_VERSION: ${{ needs.build.outputs.version }}
+        shell: bash
+        run: python scripts/smoke_dist.py --dist-dir artifact/dist --expected-version "$EXPECTED_VERSION"

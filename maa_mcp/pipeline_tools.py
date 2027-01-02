@@ -1217,7 +1217,7 @@ def clear_pipeline_resources() -> dict | str:
 
     关闭顺序（保证不留孤儿）：
     1. pipeline_state.stop() — 停 OCR 截图循环（若在跑）
-    2. tasker.stop() — 终止 MaaFramework 后台任务
+    2. tasker.post_stop().wait() — 终止 MaaFramework 后台任务
     3. AgentClient.disconnect() — 优雅通知 agent 子进程退出
     4. 子进程 terminate() → 等 3s → kill()
     5. Windows JobObject 兜底（任何逃逸的子进程都会被 OS 杀掉）
