@@ -1,0 +1,5 @@
+.model/
+bridge.so
+.bridge.*
+runs/
+__pycache__/

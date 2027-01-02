@@ -1,0 +1,7 @@
+# Isolated experiment only. Install MaaMCP from the checkout as well.
+maafw==6.0.0
+fastmcp==4.2.12
+PyQt5==5.15.13
+PyQt5-Qt5==5.15.19
+numpy==2.6.0
+Pillow==13.0.0
